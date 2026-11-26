@@ -1,0 +1,6 @@
+.env
+.env.*
+settings.json
+.runtime/
+__pycache__/
+.hermes/
