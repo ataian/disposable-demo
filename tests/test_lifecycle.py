@@ -1,0 +1,467 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+PROJECT = "fixture-a101"
+OWNER = "io.disposable-demo.owner"
+COMPOSE = "com.docker.compose."
+IMAGE = "sha256:" + "a" * 64
+
+DOCKER = r"""#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+path = Path(os.environ["FAKE_STATE"])
+state = json.loads(path.read_text())
+with path.with_suffix(".calls").open("a") as log:
+    log.write(json.dumps(args) + "\n")
+if args[:1] == ["compose"]:
+    if args[7] == "config":
+        print(json.dumps(state["model"]))
+    elif args[7] == "stop":
+        for row in state["containers"]:
+            row["State"]["Status"] = "exited"
+    elif args[7] == "up":
+        model = state["model"]
+        project = model["name"]
+        for index, (service, spec) in enumerate(model["services"].items(), start=1):
+            image = state["images"].get(spec["image"], {"Id": "sha256:" + "e" * 64})
+            labels = {
+                **spec["labels"], "com.docker.compose.project": project,
+                "com.docker.compose.service": service, "com.docker.compose.container-number": "1",
+                "com.docker.compose.project.working_dir": args[2],
+                "com.docker.compose.project.config_files": args[6],
+            }
+            state["containers"].append({
+                "Id": format(index, "064x"), "Name": f"/{project}-{service}-1",
+                "Image": state.get("up_image", image["Id"]),
+                "Config": {"Labels": labels, "Image": spec["image"]},
+                "State": {"Status": state.get("up_status", "running")}, "Mounts": [],
+                "HostConfig": {"NetworkMode": "default"},
+                "NetworkSettings": {"Networks": {}, "Ports": state.get("up_ports", {})},
+            })
+    else:
+        sys.exit("unexpected Compose operation")
+elif args[:2] == ["image", "inspect"]:
+    if args[-1] not in state["images"]:
+        sys.exit("No such image: " + args[-1])
+    print(json.dumps([state["images"][args[-1]]]))
+elif args[:2] == ["container", "ls"]:
+    if state.get("inventory_failed") or (state.get("fail_after_rm") and state.get("removed")):
+        sys.exit("inventory failed")
+    for row in state["containers"]:
+        print(row["Id"])
+elif args[:2] == ["container", "inspect"]:
+    if state.get("inspect_failed"):
+        sys.exit("inspection failed")
+    ids = set(args[2:])
+    print(json.dumps([row for row in state["containers"] if row["Id"] in ids]))
+elif args[:2] == ["container", "stop"]:
+    for row in state["containers"]:
+        if row["Id"] in args[2:]:
+            row["State"]["Status"] = "exited"
+elif args[:2] == ["container", "rm"]:
+    state["containers"] = [row for row in state["containers"] if row["Id"] not in args[2:]]
+    state["removed"] = True
+    if state.get("drift_after_rm"):
+        state["images"]["demo-owned:one"]["Id"] = "sha256:" + "b" * 64
+    if state.get("replace_volume_after_rm"):
+        state["volumes"][0]["CreatedAt"] = "2026-11-27T00:01:00Z"
+elif args[0] in ("network", "volume"):
+    records = state[args[0] + "s"]
+    if args[1] == "ls":
+        for row in records:
+            print(row.get("Id", row["Name"]))
+    elif args[1] == "inspect":
+        print(json.dumps([row for row in records if row.get("Id", row["Name"]) in args[2:]]))
+    elif args[1] == "rm":
+        records[:] = [row for row in records if row.get("Id", row["Name"]) not in args[2:]]
+    else:
+        sys.exit("unexpected resource operation")
+elif args[:2] == ["image", "ls"]:
+    if state.get("tag_inventory_failed"):
+        sys.exit("image inventory failed")
+    for tag, image in state["images"].items():
+        print(tag, image["Id"])
+elif args[:3] == ["image", "rm", "--no-prune"]:
+    tag = args[3]
+    del state["images"][tag]
+    for image in state["images"].values():
+        if tag in image["RepoTags"]:
+            image["RepoTags"].remove(tag)
+else:
+    sys.exit("unexpected Docker operation")
+path.write_text(json.dumps(state))
+"""
+
+
+class Lifecycle(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.parent = Path(workspace.name)
+        self.demo = self.parent / "project with spaces" / "demo"
+        self.demo.mkdir(parents=True)
+        for script in SCRIPTS.glob("demo*"):
+            shutil.copy2(script, self.demo)
+        self.config = {"project": PROJECT, "url": "http://127.0.0.1:18080"}
+        (self.demo / "compose.yaml").touch()
+        docker = self.parent / "docker"
+        docker.write_text(DOCKER)
+        docker.chmod(0o700)
+        self.state_path = self.parent / "state.json"
+        self.compose = ["compose", "--project-directory", str(self.demo),
+                        "--project-name", PROJECT, "--file", str(self.demo / "compose.yaml")]
+        self.state = {
+            "model": {"name": PROJECT, "services": {"web": {
+                "image": "demo-web:one", "pull_policy": "never", "labels": {OWNER: PROJECT},
+                "ports": [{"host_ip": "127.0.0.1", "published": "18080", "target": 80}]
+            }}},
+            "images": {"demo-web:one": {"Id": IMAGE, "RepoTags": ["demo-web:one"]}},
+            "containers": [], "volumes": [], "networks": [],
+        }
+
+    def invoke(self, verb):
+        if self.state_path.exists():
+            self.state_path.with_suffix(".calls").unlink(missing_ok=True)
+        self.state_path.write_text(json.dumps(self.state))
+        (self.demo / "demo.json").write_text(json.dumps(self.config))
+        result = subprocess.run(
+            ["bash", str(self.demo / "demo.sh"), verb], cwd=self.parent,
+            env={**os.environ, "PATH": f"{self.parent}:{os.environ['PATH']}",
+                 "FAKE_STATE": str(self.state_path)},
+            capture_output=True, text=True,
+        )
+        self.state = json.loads(self.state_path.read_text())
+        calls = self.state_path.with_suffix(".calls")
+        self.calls = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+        return result
+
+    def assert_success(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def container(self, status="running", health="healthy"):
+        return {
+            "Id": "c" * 64, "Name": f"/{PROJECT}-web-1", "Image": IMAGE,
+            "Config": {"Labels": {OWNER: PROJECT, COMPOSE + "project": PROJECT,
+                                  COMPOSE + "service": "web", COMPOSE + "container-number": "1",
+                                  COMPOSE + "project.working_dir": str(self.demo),
+                                  COMPOSE + "project.config_files": str(self.demo / "compose.yaml")}},
+            "State": {"Status": status, "Health": {"Status": health}},
+            "Mounts": [], "HostConfig": {"NetworkMode": "default"},
+            "NetworkSettings": {"Networks": {}, "Ports": {}},
+        }
+
+    def test_cwd_independent_start(self):
+        self.state["model"]["services"]["sidecar"] = {
+            "image": "sidecar:one", "pull_policy": "missing", "labels": {OWNER: PROJECT}
+        }
+        self.assert_success(self.invoke("start"))
+        self.assertIn(self.compose + ["config", "--format", "json"], self.calls)
+        self.assertIn(self.compose + ["up", "--detach", "--no-build", "--wait", "--wait-timeout", "180"],
+                      self.calls)
+
+    def test_status_states(self):
+        for status, health, expected in [
+            (None, None, "absent"),
+            ("exited", "healthy", "stopped"),
+            ("running", "starting", "running but not ready"),
+            ("running", "healthy", "ready"),
+        ]:
+            with self.subTest(status=status, health=health):
+                self.state["containers"] = [self.container(status, health)] if status else []
+                result = self.invoke("status")
+                self.assert_success(result)
+                self.assertIn(f"{PROJECT}: {expected}\n", result.stdout)
+                self.assertIn(self.config["url"], result.stdout)
+                if status:
+                    self.assertIn(IMAGE, result.stdout)
+                    self.assertIn(health, result.stdout)
+        self.state["inspect_failed"] = True
+        result = self.invoke("status")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("absent", result.stdout)
+
+    def test_missing_image(self):
+        self.state["model"]["services"]["web"]["image"] = "demo-web:missing"
+        result = self.invoke("start")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("demo-web:missing", result.stderr)
+        self.assertFalse(any(call[:1] == ["compose"] and call[7] == "up" for call in self.calls))
+
+    def test_start_rejects_unsafe_or_missing_inputs(self):
+        for key, value in [
+            ("build", {"context": str(self.demo)}),
+            ("ports", [{"target": 80, "published": "18080"}]),
+            ("ports", [{"host_ip": "0.0.0.0", "target": 80, "published": "18080"}]),
+            ("volumes", [{"type": "bind", "source": str(self.demo / ".runtime" / "missing")}]),
+        ]:
+            with self.subTest(key=key, value=value):
+                service = self.state["model"]["services"]["web"]
+                previous = service.get(key)
+                service[key] = value
+                result = self.invoke("start")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("web", result.stderr)
+                self.assertFalse(any(call[:1] == ["compose"] and call[7] == "up"
+                                     for call in self.calls))
+                service = self.state["model"]["services"]["web"]
+                if previous is None:
+                    del service[key]
+                else:
+                    service[key] = previous
+
+    def runtime(self):
+        directory = self.demo / ".runtime"
+        directory.mkdir(exist_ok=True)
+        (directory / "input").write_text("synthetic data")
+        (self.demo / "settings.json").write_text('{"preserve":true}')
+        return directory
+
+    def add_resource(self, kind, key, *, external=False):
+        name = f"{PROJECT}_{key}"
+        self.state["model"].setdefault(kind + "s", {})[key] = {
+            "name": name, **({"external": True} if external else {"labels": {OWNER: PROJECT}}),
+        }
+        labels = {} if external else {OWNER: PROJECT, COMPOSE + "project": PROJECT,
+                                       COMPOSE + kind: key}
+        row = {"Name": name, "Labels": labels, "Driver": "local" if kind == "volume" else "bridge",
+               "Scope": "local", "Options": None, "CreatedAt": "2026-11-27T00:00:00Z"}
+        if kind == "network":
+            row.update(Id="d" * 64, Containers={})
+        self.state[kind + "s"].append(row)
+        return row
+
+    def foreign(self):
+        row = self.container("exited")
+        row.update(Id="f" * 64, Name="/foreign", Config={"Labels": None})
+        self.state["containers"].append(row)
+        return row
+
+    def assert_refused(self, result):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.demo / ".runtime" / "input").exists())
+        self.assertFalse(any(call[1:2] == ["rm"] or call[1:2] == ["stop"] or
+                             (call[:1] == ["compose"] and call[7] in ("up", "stop")) for call in self.calls))
+
+    def test_empty_inventory_and_failed_inventory(self):
+        runtime = self.runtime()
+        self.state["inventory_failed"] = True
+        self.assert_refused(self.invoke("retire"))
+        del self.state["inventory_failed"]
+        self.assert_success(self.invoke("retire"))
+        self.assertFalse(runtime.exists())
+
+    def test_stop_and_retire_stopped_remnants(self):
+        runtime = self.runtime()
+        self.state["containers"] = [self.container()]
+        self.add_resource("network", "default")
+        self.add_resource("volume", "state")
+        external = self.add_resource("volume", "external", external=True)
+        self.assert_success(self.invoke("stop"))
+        self.assertIn(self.compose + ["stop"], self.calls)
+        self.assertTrue(runtime.exists())
+        self.assertEqual(self.state["containers"][0]["State"]["Status"], "exited")
+        (runtime / "input").unlink()
+        self.assert_success(self.invoke("retire"))
+        self.assertFalse(runtime.exists())
+        self.assertEqual(self.state["containers"], [])
+        self.assertEqual(self.state["networks"], [])
+        self.assertEqual(self.state["volumes"], [external])
+        self.assertIn("demo-web:one", self.state["images"])
+        self.assertTrue((self.demo / "settings.json").exists())
+        self.assertTrue((self.demo / "compose.yaml").exists())
+        result = self.invoke("status")
+        self.assert_success(result)
+        self.assertIn("absent", result.stdout)
+        self.assertIn(self.compose + ["config", "--format", "json", "--no-env-resolution"], self.calls)
+
+    def test_foreign_consumer_including_ancestor_and_symlink(self):
+        runtime = self.runtime()
+        alias = self.parent / "runtime-alias"
+        alias.symlink_to(runtime, target_is_directory=True)
+        volume = self.add_resource("volume", "state")
+        network = self.add_resource("network", "default")
+        owner = self.container()
+        for mount in [
+            {"Type": "volume", "Name": volume["Name"], "Source": "/var/lib/docker/volumes/state/_data"},
+            *({"Type": "bind", "Source": str(path)} for path in
+              (runtime / "input", self.demo.parent, alias, runtime)),
+            None,
+        ]:
+            with self.subTest(mount=mount):
+                self.state["containers"] = [owner]
+                row = self.foreign()
+                if mount:
+                    row["Mounts"] = [mount]
+                else:
+                    row["NetworkSettings"]["Networks"] = {
+                        network["Name"]: {"NetworkID": network["Id"]}
+                    }
+                self.assert_refused(self.invoke("retire"))
+
+    def test_unknown_or_unverifiable_resource(self):
+        self.runtime()
+        volume = self.add_resource("volume", "state")
+        volume["Labels"] = {}
+        self.assert_refused(self.invoke("retire"))
+        self.state["volumes"][0]["Labels"] = {OWNER: PROJECT}
+        del self.state["model"]["volumes"]
+        self.assert_refused(self.invoke("retire"))
+        self.state["volumes"].clear()
+        self.state["containers"] = [self.container()]
+        self.state["inspect_failed"] = True
+        self.assert_refused(self.invoke("retire"))
+
+    def test_postcheck_failure_preserves_runtime(self):
+        runtime = self.runtime()
+        self.state["containers"] = [self.container("exited")]
+        self.state["fail_after_rm"] = True
+        result = self.invoke("retire")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.state["containers"], [])
+        self.assertTrue((runtime / "input").exists())
+        self.assertTrue((self.demo / "settings.json").exists())
+
+    def add_tags(self):
+        tags = ["demo-owned:one", "shared:one"]
+        for tag in tags:
+            self.state["images"][tag] = {"Id": IMAGE, "RepoTags": tags.copy()}
+        self.config["owned_image_tags"] = {tags[0]: IMAGE}
+        self.state["model"]["services"]["web"]["image"] = "shared:one"
+
+    def test_purge_only_explicit_tag(self):
+        self.runtime()
+        self.add_tags()
+        self.assert_success(self.invoke("purge"))
+        self.assertNotIn("demo-owned:one", self.state["images"])
+        self.assertIn("shared:one", self.state["images"])
+        self.assertEqual(self.state["images"]["shared:one"]["Id"], IMAGE)
+        self.assertEqual([call for call in self.calls if call[:2] == ["image", "rm"]],
+                         [["image", "rm", "--no-prune", "demo-owned:one"]])
+        self.runtime()
+        self.assert_success(self.invoke("purge"))  # Retry after verified tag removal.
+
+    def test_purge_empty_ownership_preserves_compose_image(self):
+        self.runtime()
+        self.assert_success(self.invoke("purge"))
+        self.assertIn("demo-web:one", self.state["images"])
+        self.assertFalse(any(call[0] == "image" for call in self.calls))
+
+    def test_purge_drift_or_inspection_failure_refuses(self):
+        for problem in ("drift", "inspect", "inventory"):
+            with self.subTest(problem=problem):
+                self.runtime()
+                self.add_tags()
+                if problem == "drift":
+                    self.state["images"]["demo-owned:one"]["Id"] = "sha256:" + "b" * 64
+                elif problem == "inspect":
+                    self.state["images"]["demo-owned:one"]["RepoTags"] = ["shared:one"]
+                else:
+                    self.state["tag_inventory_failed"] = True
+                self.assert_refused(self.invoke("purge"))
+                self.assertIn("demo-owned:one", self.state["images"])
+
+    def test_mutable_resource_changes_preserve_runtime(self):
+        for resource in ("tag", "volume"):
+            with self.subTest(resource=resource):
+                runtime = self.runtime()
+                self.state["containers"] = [self.container("exited")]
+                if resource == "tag":
+                    self.add_tags()
+                    self.state["drift_after_rm"] = True
+                    result = self.invoke("purge")
+                    self.assertIn("demo-owned:one", self.state["images"])
+                    self.assertFalse(any(call[:2] == ["image", "rm"] for call in self.calls))
+                else:
+                    self.add_resource("volume", "state")
+                    self.state["replace_volume_after_rm"] = True
+                    result = self.invoke("retire")
+                    self.assertEqual(len(self.state["volumes"]), 1)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.state["containers"], [])
+                self.assertTrue((runtime / "input").exists())
+
+    def test_start_checks_actual_image_and_ports(self):
+        for key, value, diagnostic in (
+                ("up_image", "sha256:" + "b" * 64, "image"),
+                ("up_ports", {"80/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18080"}]}, "loopback"),
+                ("up_status", "exited", "ready")):
+            with self.subTest(key=key):
+                self.state["containers"] = []
+                self.state[key] = value
+                result = self.invoke("start")
+                del self.state[key]
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertNotIn("Ready", result.stdout)
+
+    def test_retire_previous_module_with_verified_identity(self):
+        self.runtime()
+        removed = self.add_resource("volume", "previous")
+        del self.state["model"]["volumes"]
+        container = self.container("exited")
+        container["Name"] = f"/{PROJECT}-previous-1"
+        container["Config"]["Labels"][COMPOSE + "service"] = "previous"
+        container["Mounts"] = [{"Type": "volume", "Name": removed["Name"]}]
+        self.state["containers"] = [container]
+        self.assert_success(self.invoke("retire"))
+        self.assertEqual(self.state["containers"], [])
+        self.assertEqual(self.state["volumes"], [])
+
+    def test_external_volume_backing_and_foreign_container_dependencies(self):
+        runtime = self.runtime()
+        external = self.add_resource("volume", "external", external=True)
+        external["Options"] = {"type": "none", "o": "bind", "device": str(runtime)}
+        self.assert_refused(self.invoke("retire"))
+
+        self.state["volumes"][0]["Options"] = None
+        owner = self.container()
+        for key, value in (("VolumesFrom", owner["Id"] + ":ro"),
+                           ("Links", owner["Name"] + ":/foreign/linked")):
+            with self.subTest(key=key):
+                self.state["containers"] = [owner]
+                foreign = self.foreign()
+                foreign["HostConfig"][key] = [value]
+                self.assert_refused(self.invoke("retire"))
+
+    def test_start_refuses_foreign_attachment(self):
+        self.runtime()
+        network = self.add_resource("network", "default")
+        foreign = self.foreign()
+        network["Containers"][foreign["Id"]] = {"Name": "foreign"}
+        self.assert_refused(self.invoke("start"))
+
+    def test_status_reports_docker_remnants(self):
+        self.add_resource("volume", "state")
+        result = self.invoke("status")
+        self.assert_success(result)
+        self.assertIn(f"{PROJECT}: stopped", result.stdout)
+
+    def test_purge_refuses_tag_used_by_foreign_container(self):
+        self.runtime()
+        self.add_tags()
+        foreign = self.foreign()
+        foreign["Config"]["Image"] = "docker.io/library/demo-owned:one"
+        self.assert_refused(self.invoke("purge"))
+        foreign = self.state["containers"][0]
+        foreign["Config"]["Image"] = "shared:one"
+        self.assert_success(self.invoke("purge"))
+        self.assertEqual(self.state["containers"], [foreign])
+        self.assertIn("shared:one", self.state["images"])
+
+    def test_purge_refuses_malformed_image_tag(self):
+        self.runtime()
+        self.config["owned_image_tags"] = {"registry::tag": IMAGE}
+        result = self.invoke("purge")
+        self.assert_refused(result)
+        self.assertIn("Invalid owned image tag", result.stderr)

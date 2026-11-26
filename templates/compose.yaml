@@ -1,0 +1,53 @@
+# Example only. Use the project's supplied application image and actual readiness probe.
+# Keep the name and labels equal to demo.json's project value.
+name: review-7bf3a820
+x-demo-labels: &demo-labels
+  io.disposable-demo.owner: review-7bf3a820
+
+services:
+  web:
+    image: review-web:v1
+    pull_policy: never
+    labels: *demo-labels
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - type: bind
+        source: ./.runtime/index.html
+        target: /usr/share/nginx/html/index.html
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    # Keep this dependency only when the application needs this database.
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16.6
+    pull_policy: missing
+    labels: *demo-labels
+    environment:
+      POSTGRES_DB: review
+      POSTGRES_USER: review
+      POSTGRES_PASSWORD: synthetic-review-only
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, review, -d, review]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+networks:
+  default:
+    labels: *demo-labels
+
+volumes:
+  database:
+    labels: *demo-labels
