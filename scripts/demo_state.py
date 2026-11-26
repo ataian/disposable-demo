@@ -404,6 +404,7 @@ class Demo:
             docker("container", "rm", *containers)
 
         for kind, records in (("network", networks), ("volume", volumes)):
+            runtime_field = "Status" if kind == "network" else "UsageData"
             for name, original in records.items():
                 remaining, current_networks, current_volumes = self.snapshot(model, teardown=True)
                 require(not remaining, "Demo containers appeared during teardown")
@@ -414,7 +415,11 @@ class Demo:
                 latest = current.get(name)
                 if kind == "network" and latest is not None:
                     latest = {**latest, "Containers": latest.get("Containers") or {}}
-                require(latest == original, f"Demo {kind} changed before removal: {name}")
+                # Removing containers changes IPAM and volume usage counters.
+                expected = {key: value for key, value in original.items() if key != runtime_field}
+                if latest is not None:
+                    latest = {key: value for key, value in latest.items() if key != runtime_field}
+                require(latest == expected, f"Demo {kind} changed before removal: {name}")
                 target = original["Id"] if kind == "network" else name
                 docker(kind, "rm", target)
 

@@ -72,8 +72,23 @@ elif args[:2] == ["container", "stop"]:
 elif args[:2] == ["container", "rm"]:
     state["containers"] = [row for row in state["containers"] if row["Id"] not in args[2:]]
     state["removed"] = True
+    for network in state["networks"]:
+        endpoints = network["Containers"]
+        for container_id in set(args[2:]) & endpoints.keys():
+            del endpoints[container_id]
+            for subnet in network.get("Status", {}).get("IPAM", {}).get("Subnets", {}).values():
+                subnet["IPsInUse"] -= 1
+                subnet["DynamicIPsAvailable"] += 1
+    for volume in state["volumes"]:
+        if "UsageData" in volume:
+            volume["UsageData"]["RefCount"] = sum(
+                any(mount.get("Name") == volume["Name"] for mount in row["Mounts"])
+                for row in state["containers"]
+            )
     if state.get("drift_after_rm"):
         state["images"]["demo-owned:one"]["Id"] = "sha256:" + "b" * 64
+    if state.get("replace_network_after_rm"):
+        state["networks"][0]["Id"] = "e" * 64
     if state.get("replace_volume_after_rm"):
         state["volumes"][0]["CreatedAt"] = "2026-11-27T00:01:00Z"
 elif args[0] in ("network", "volume"):
@@ -371,8 +386,44 @@ class Lifecycle(unittest.TestCase):
                 self.assert_refused(self.invoke("purge"))
                 self.assertIn("demo-owned:one", self.state["images"])
 
+    def test_running_teardown_ignores_network_status_change(self):
+        for verb in ("retire", "purge"):
+            with self.subTest(verb=verb):
+                runtime = self.runtime()
+                container = self.container()
+                self.state["containers"] = [container]
+                self.state["networks"] = []
+                network = self.add_resource("network", "default")
+                network["Containers"][container["Id"]] = {"Name": container["Name"].lstrip("/")}
+                network["Status"] = {"IPAM": {"Subnets": {
+                    "172.20.0.0/24": {"IPsInUse": 4, "DynamicIPsAvailable": 252},
+                }}}
+                self.add_tags()
+
+                self.assert_success(self.invoke(verb))
+                self.assertEqual(self.state["containers"], [])
+                self.assertEqual(self.state["networks"], [])
+                self.assertIn(["network", "rm", network["Id"]], self.calls)
+                self.assertFalse(runtime.exists())
+                self.assertIn("shared:one", self.state["images"])
+                self.assertEqual("demo-owned:one" in self.state["images"], verb == "retire")
+
+    def test_running_retire_ignores_volume_usage_change(self):
+        runtime = self.runtime()
+        volume = self.add_resource("volume", "state")
+        volume["UsageData"] = {"Size": 128, "RefCount": 1}
+        container = self.container()
+        container["Mounts"] = [{"Type": "volume", "Name": volume["Name"]}]
+        self.state["containers"] = [container]
+
+        self.assert_success(self.invoke("retire"))
+        self.assertEqual(self.state["containers"], [])
+        self.assertEqual(self.state["volumes"], [])
+        self.assertIn(["volume", "rm", volume["Name"]], self.calls)
+        self.assertFalse(runtime.exists())
+
     def test_mutable_resource_changes_preserve_runtime(self):
-        for resource in ("tag", "volume"):
+        for resource in ("tag", "network", "volume"):
             with self.subTest(resource=resource):
                 runtime = self.runtime()
                 self.state["containers"] = [self.container("exited")]
@@ -382,11 +433,20 @@ class Lifecycle(unittest.TestCase):
                     result = self.invoke("purge")
                     self.assertIn("demo-owned:one", self.state["images"])
                     self.assertFalse(any(call[:2] == ["image", "rm"] for call in self.calls))
+                elif resource == "network":
+                    self.add_resource("network", "default")
+                    self.state["replace_network_after_rm"] = True
+                    result = self.invoke("retire")
+                    self.assertEqual(self.state["networks"][0]["Id"], "e" * 64)
+                    self.assertFalse(any(call[:2] == ["network", "rm"] for call in self.calls))
+                    self.assertIn("Demo network changed before removal", result.stderr)
                 else:
                     self.add_resource("volume", "state")
                     self.state["replace_volume_after_rm"] = True
                     result = self.invoke("retire")
                     self.assertEqual(len(self.state["volumes"]), 1)
+                    self.assertFalse(any(call[:2] == ["volume", "rm"] for call in self.calls))
+                    self.assertIn("Demo volume changed before removal", result.stderr)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.state["containers"], [])
                 self.assertTrue((runtime / "input").exists())
