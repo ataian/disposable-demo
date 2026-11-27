@@ -2,14 +2,16 @@
 
 ## Gate and install
 
-- Require approval for a fresh disposable sibling project, disposable Hermes profile and dedicated Docker endpoint. Verify the endpoint, daemon identity and disposable data root from the fixture record before querying Docker. Select the endpoint explicitly for all Engine calls. Stop if isolation is unverified.
+- Fixture setup is a separately authorized operator action. Approve the current candidate, fresh disposable sibling project, disposable Hermes profile and dedicated local Unix socket. From the trusted fixture record, verify the approved socket, expected daemon ID and disposable data root before querying Docker. Preset `docker_host` and `docker_daemon_id` in `demo.json` from that record. Stop on unverified isolation, missing authorization or native refusal.
+  During operator setup, canonicalize the socket path. Use the approved real path without symlinks in `docker_host` and for direct Engine calls. If the canonical path differs from the authorized path, obtain explicit scope for it before use.
 - Record candidate revision or working-tree hashes, fixture path, project name, profile, daemon ID and endpoint, Docker and Compose versions, free loopback ports, and pre-supplied image refs and IDs. Use synthetic data and a non-MTB path with a space. Use a path without dollar signs if Compose escapes them in its rendered bind sources. Keep a foreign fixture control container outside the demo identity. Use no builds, shared stacks, live profiles, gateways or other skills.
 - Install the exact package set in the disposable profile per [README](../README.md). Compare package files with the candidate and verify native skill discovery and links. Start a fresh agent session in that profile with the target root and approved endpoint scope. Ask it to install from the skill without starting services. Record the agent's observed actions. Compare the three installed runtime files byte-for-byte with the package. Verify native per-verb grant readback and retained unrelated entries. A manually prepared fixture can check files and commands. Agent install evidence requires a fresh agent session.
 - Use a supplied HTTP image matching the template's mount and health probe, application PostgreSQL and Keycloak. Select Keycloak's separate storage. Keep the example `review-smoke` client only for this fixture. Choose random presentation passwords, retain an unrelated settings sentinel, and prepare the initial files per the generated guide. Set `DEMO` to the absolute installed directory. Run commands from the fixture's parent.
+- Separately authorize operator evidence collection and fixture cleanup. Direct SQL and login probes, image and resource inventory, control attachment and removal, tag creation and cleanup of operator-created fixtures each require scope for the intended action. Use the same verified socket for direct Engine calls. Stop at any missing authorization or refusal.
 
 ## Offline checks
 
-Run on the candidate with `TMPDIR` set to a disposable directory outside any real profile.
+Run on the candidate with `TMPDIR` set to a short, private disposable directory outside any real profile. Verify trusted ownership and permissions for its ancestry per [runtime requirements](../README.md#runtime). The reviewer's default scratch directory was group-writable, and a long path under the evidence directory exceeded Linux's `AF_UNIX` path limit. A verified private, short `XDG_RUNTIME_DIR` is suitable for a disposable subdirectory.
 
 ```sh
 bash -n scripts/demo.sh
@@ -20,6 +22,10 @@ git diff --check
 Use Compose `config --no-env-resolution` at a deliberately nonexistent Unix endpoint to inspect rendered YAML. With prepared private files, also validate resolved configuration without printing it. Check the full model, then Keycloak without application PostgreSQL, then HTTP only. Confirm expected images, health probes, local ports, volume labels, and absence of omitted dependencies and mounts. Keep readback and config evidence free of private values.
 
 ## Approved integrated run
+
+The `"$DEMO/demo.sh"` lines below are templates. For each step, submit the literal canonical shell-quoted installed script path plus one verb, exactly as read back. Do not submit the variable expression, a shell wrapper or a batch. Perform the checks and input changes at the indicated states. The runtime verifies the socket and daemon before Docker operations. Respect native refusals for routine commands and separately authorized operator actions.
+
+Record each step's exit status and the authorized before/after resource and image inventory. For Keycloak, record Bash availability, the effective import UID and its ability to read the private import, and bootstrap-client and role-mapping results. Omit credentials and tokens.
 
 ```sh
 "$DEMO/demo.sh" status
@@ -36,19 +42,22 @@ Use Compose `config --no-env-resolution` at a deliberately nonexistent Unix endp
 "$DEMO/demo.sh" status
 ```
 
-1. Expect absent, ready, stopped, ready, absent. On ready, fetch the configured web URL. Verify actual loopback bindings and image IDs, not only model values. Check the synthetic SQL row and Keycloak login. Before the first `user`, add a second synthetic user to the retained realm definition with unique name and email and the same demo roles. Verify login for the imported user and the added user after provisioning. Compare the selected passwords locally after repeat and resume. Record only pass or fail. Make a synthetic change to the seeded row before stop. Verify the change survived resume.
+1. Expect absent, ready, stopped, ready, absent. On ready, the authorized operator fetches the configured web URL, verifies actual loopback bindings and image IDs, and checks the synthetic SQL row and Keycloak login. Before the first `user`, add a second synthetic user to the retained realm definition with unique name and email and the same demo roles. Verify login for the imported user and the added user after provisioning. Compare the selected passwords locally after repeat and resume. Record only pass or fail. With authorization to mutate fixture SQL, make a synthetic change to the seeded row before stop. Verify the change survived resume.
 2. Confirm stopped containers and owned volumes existed before retirement. Check absence of owned containers, networks, volumes and `.runtime/` after retirement. Verify the control, supplied images, three scripts, definitions and settings survive.
-3. Prepare again from the guide. Start with the same supplied images. Verify fresh SQL seed and fixture login. Stop and prepare a checked retirement with a disposable foreign container attached to an owned network or binding a runtime path. Require a nonzero refusal and preserved state. Remove only the temporary attachment or consumer, then retry retirement.
+3. Prepare again from the guide. Start with the same supplied images. Verify fresh SQL seed and fixture login. Stop. The authorized operator attaches a disposable foreign container to an owned network or binds it to a runtime path. Run `retire` and require a nonzero refusal and preserved state. The operator removes only the temporary attachment or consumer under cleanup authorization. Then retry retirement.
 4. Omit application PostgreSQL and its mounts and waits. Keep Keycloak and its distinct volume. Add a healthy service using a pre-supplied image. Prepare inputs and start without changing installed scripts. Verify selected services and login. Retire, then check HTTP-only startup with Keycloak dependencies, mounts and storage omitted. Remove `keycloak_service` and rerun the native grant merge for that selection.
-5. Give the supplied fixture app image two fresh tags, one exclusively demo-owned and one shared control. Record both IDs. Declare only the owned tag and its full image ID. Run `purge`. Check absence of the owned tag and demo resources. Verify the shared and supplied tags, control and settings survive. Remove the mapping and rerun empty `purge`. Verify all remaining images survive.
+5. Authorize the operator to add two fresh aliases to the supplied fixture app image ID, one exclusively demo-owned and one shared control. Keep supplied refs and Compose image selections unchanged. Clarify ambiguous refs or tag authority before proceeding. Record both IDs via authorized image inventory. Declare only the owned alias and its full image ID. Run `purge`. Check absence of the owned alias and demo resources. Verify the shared alias, supplied refs, control and settings survive. Remove the mapping and rerun empty `purge`. Verify all remaining images survive.
 6. Prepare inputs and select a nonexistent local application tag with `pull_policy: never`. Require nonzero `start` with the missing ref named. Verify no demo containers and no substitute image.
+
+After recording the assertions, the operator cleans up only fixture resources covered by separate cleanup authorization. Stop if ownership is uncertain or authorization is missing.
 
 ## Seed and login probes
 
-Use the fixture's explicit Docker endpoint for SQL readback. Adapt the service, DB names and query for a different application.
+For authorized operator SQL readback, set `APPROVED_DOCKER_HOST` from the verified fixture record. Adapt the service, DB names and query for a different application.
 
 ```sh
-docker compose --project-directory "$DEMO" --project-name "$PROJECT" --file "$DEMO/compose.yaml" \
+docker --host "${APPROVED_DOCKER_HOST:?Use the verified fixture socket}" compose \
+  --project-directory "$DEMO" --project-name "$PROJECT" --file "$DEMO/compose.yaml" \
   exec -T db psql -X -v ON_ERROR_STOP=1 -U review -d review -Atqc \
   'SELECT id, note FROM review.demo_items ORDER BY id'
 ```

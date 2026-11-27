@@ -34,13 +34,54 @@ def require(condition, message):
         raise DemoError(message)
 
 
-def docker(*args, report=False):
-    result = subprocess.run(["docker", *args], capture_output=True, text=True)
-    if result.returncode:
-        if report and result.stderr:
-            print(result.stderr.rstrip(), file=sys.stderr)
-        raise DemoError("Docker command failed: " + " ".join(args))
-    return result.stdout
+class DockerEngine:
+    def __init__(self, host, daemon_id):
+        require(isinstance(host, str) and host.isprintable() and host == host.strip()
+                and host.startswith("unix:///")
+                and not any(char in host for char in "%?#"), "Expected an approved Docker Unix socket")
+        self.socket = Path(host.removeprefix("unix://"))
+        require(host == f"unix://{self.socket}" and self.socket.anchor == "/" and ".." not in self.socket.parts,
+                "Expected a normalized Docker Unix socket path")
+        require(isinstance(daemon_id, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:_-]*", daemon_id),
+                "Expected a trusted Docker daemon ID in demo.json")
+        self.env = os.environ.copy()
+        require(self.env.pop("DOCKER_HOST", "") in ("", host) and
+                not self.env.pop("DOCKER_CONTEXT", ""), "Docker environment conflicts with the approved endpoint")
+        self.command = ["docker", "--host", host]
+        self.trusted_owners = {0, os.geteuid()}
+        for directory in reversed(self.socket.parents):
+            info = directory.lstat()
+            # Sticky directories protect the next path entry when its owner is trusted too.
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid in self.trusted_owners
+                    and (not info.st_mode & 0o022 or info.st_mode & stat.S_ISVTX),
+                    "Approved Docker socket has an untrusted parent directory")
+        self.identity = self.socket_identity()
+        try:
+            actual = self.output("info", "--format", "{{.ID}}", timeout=10).strip()
+        except (OSError, subprocess.SubprocessError, DemoError):
+            raise DemoError("Could not verify the approved Docker daemon ID") from None
+        require(actual == daemon_id, "Docker daemon ID does not match demo.json")
+
+    def socket_identity(self):
+        try:
+            info = self.socket.lstat()
+        except OSError:
+            raise DemoError("Approved Docker socket unavailable") from None
+        require(stat.S_ISSOCK(info.st_mode) and info.st_uid in self.trusted_owners,
+                "Approved Docker path is not a trusted Unix socket")
+        return info.st_dev, info.st_ino
+
+    def run(self, *args, **options):
+        require(self.socket_identity() == self.identity, "Approved Docker socket changed during operation")
+        return subprocess.run([*self.command, *args], env=self.env, **options)
+
+    def output(self, *args, report=False, timeout=None):
+        result = self.run(*args, capture_output=True, text=True, timeout=timeout)
+        if result.returncode:
+            if report and result.stderr:
+                print(result.stderr.rstrip(), file=sys.stderr)
+            raise DemoError("Docker command failed: " + " ".join(args))
+        return result.stdout
 
 
 def familiar_tag(tag):
@@ -99,6 +140,8 @@ class Demo:
         self.runtime = directory / ".runtime"
         self.file = directory / "compose.yaml"
         settings = json.loads((directory / "demo.json").read_text())
+        self.docker_host = settings.get("docker_host")
+        self.docker_daemon_id = settings.get("docker_daemon_id")
         self.project = settings["project"]
         require(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", self.project), "Invalid demo project name")
         self.owned_image_tags = settings.get("owned_image_tags", {})
@@ -108,10 +151,13 @@ class Demo:
                 (url.hostname == "localhost" or loopback(url.hostname)) and
                 url.username is None and url.password is None, "Expected a local demo URL")
 
-    def compose(self, *args):
-        return docker("compose", "--project-directory", str(self.directory),
-                      "--project-name", self.project, "--file", str(self.file),
-                      *args, report=True)
+    def verify_engine(self):
+        self.engine = DockerEngine(self.docker_host, self.docker_daemon_id)
+
+    def compose(self, *args, report=True):
+        return self.engine.output("compose", "--project-directory", str(self.directory),
+                                  "--project-name", self.project, "--file", str(self.file),
+                                  *args, report=report)
 
     def model(self, *, resolve_inputs=False):
         args = () if resolve_inputs else ("--no-env-resolution",)
@@ -123,7 +169,7 @@ class Demo:
     def inspect(self, kind, *targets):
         if not targets:
             return []
-        records = json.loads(docker(kind, "inspect", *targets))
+        records = json.loads(self.engine.output(kind, "inspect", *targets))
         require(isinstance(records, list) and len(records) == len(targets),
                 f"Incomplete {kind} inspection")
         return records
@@ -132,7 +178,7 @@ class Demo:
         flags = ["--all"] if kind == "container" else []
         if kind != "volume":
             flags.append("--no-trunc")
-        names = docker(kind, "ls", *flags, "--quiet").splitlines()
+        names = self.engine.output(kind, "ls", *flags, "--quiet").splitlines()
         pattern = RESOURCE_NAME if kind == "volume" else DOCKER_ID
         require(len(set(names)) == len(names) and all(pattern.fullmatch(name) for name in names),
                 f"Invalid {kind} inventory")
@@ -354,8 +400,8 @@ class Demo:
     def tag_inventory(self, tags):
         if not tags:
             return {}
-        lines = docker("image", "ls", "--all", "--no-trunc", "--format",
-                       "{{.Repository}}:{{.Tag}} {{.ID}}").splitlines()
+        lines = self.engine.output("image", "ls", "--all", "--no-trunc", "--format",
+                                   "{{.Repository}}:{{.Tag}} {{.ID}}").splitlines()
         found = {}
         for line in lines:
             parts = line.split()
@@ -399,9 +445,9 @@ class Demo:
         active = [id_ for id_, row in containers.items() if row["State"]["Status"] not in STOPPED]
         if active:
             # IDs keep teardown independent of omitted services and missing runtime inputs.
-            docker("container", "stop", *active)
+            self.engine.output("container", "stop", *active)
         if containers:
-            docker("container", "rm", *containers)
+            self.engine.output("container", "rm", *containers)
 
         for kind, records in (("network", networks), ("volume", volumes)):
             runtime_field = "Status" if kind == "network" else "UsageData"
@@ -421,7 +467,7 @@ class Demo:
                     latest = {key: value for key, value in latest.items() if key != runtime_field}
                 require(latest == expected, f"Demo {kind} changed before removal: {name}")
                 target = original["Id"] if kind == "network" else name
-                docker(kind, "rm", target)
+                self.engine.output(kind, "rm", target)
 
         if initial_tags:
             require(not any(self.snapshot(model, teardown=True)), "Demo resources remain after teardown")
@@ -429,7 +475,7 @@ class Demo:
             self.check_tag_consumers({tag})
             require(self.checked_tags({tag: image_id}) == {tag: image_id},
                     f"Owned image tag disappeared before removal: {tag}")
-            docker("image", "rm", "--no-prune", tag, report=True)
+            self.engine.output("image", "rm", "--no-prune", tag, report=True)
         require(not self.tag_inventory(tags), "Owned image tags remain after purge")
         require(not any(self.snapshot(model, teardown=True)), "Demo resources remain after teardown")
         require(self.runtime_identity() == runtime, "Demo runtime changed during teardown")
@@ -495,11 +541,13 @@ def main():
         action = sys.argv[1]
         os.chdir(demo.directory)
         if action == "status":
+            demo.verify_engine()
             demo.status()
         else:
             fd = os.open(demo.directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                demo.verify_engine()
                 getattr(demo, action)()
             finally:
                 os.close(fd)

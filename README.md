@@ -6,7 +6,9 @@ Install the package in the target Hermes profile's `skills/disposable-demo/` dir
 
 ## Runtime
 
-Linux, Bash, Python 3.9+ standard library, and a local Docker Engine with Compose v2. The CLI and Engine must see bind sources at the same absolute host paths. Compose must support `config --format json`, `config --no-env-resolution`, and `up --detach --no-build --wait --wait-timeout 180`. Set the intended Docker endpoint before invoking the script. Use Engine 28.0.0 or later when other hosts share its Ethernet segment. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
+Linux, Bash, Python 3.9+ standard library, and a local Docker Engine with Compose v2. The CLI and Engine must see bind sources at the same absolute host paths. Compose must support `config --format json`, `config --no-env-resolution`, and `up --detach --no-build --wait --wait-timeout 180`. Use Engine 28.0.0 or later when other hosts share its Ethernet segment. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
+
+Before running Engine operations, set `docker_host` to the approved `unix:///absolute/socket` and `docker_daemon_id` to the independently recorded Engine ID in `demo.json`. Add both fields to existing installations. Keep this configuration under operator control. Use the real path without symlinks. The socket and parent directories must be owned by root or the invoking operator. Writable shared parents must be sticky. The script uses this binding for Docker, Compose and Keycloak exec, verifies the daemon ID, and stops on a conflicting `DOCKER_HOST`, a nonempty `DOCKER_CONTEXT` or a failed check. Keep the socket and daemon stable during operations. Offline input preparation requires no socket or daemon ID.
 
 | Verb | Result |
 |---|---|
@@ -107,4 +109,4 @@ for command in commands:
 PY
 ```
 
-Use the same quoting for operation. If checking a grant separately, set `ENTRYPOINT` to the shell-quoted canonical path and run `hermes -p "$PROFILE" approvals test --json -- "$ENTRYPOINT $VERB"`. Stop on refusal and retain the target profile's approval controls.
+Use the same quoting for operation. If checking a grant separately, set `ENTRYPOINT` to the shell-quoted canonical path and run `hermes -p "$PROFILE" approvals test --json -- "$ENTRYPOINT $VERB"`. This is readback only. Honor execution refusals. Fixture setup, direct evidence checks and operator cleanup require their own authorization.

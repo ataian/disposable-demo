@@ -19,7 +19,7 @@ DIRECTORY = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(DIRECTORY))
 from demo_state import (COMPOSE, DOCKER_ID, OWNER, Demo, DemoError, completed_jobs,
-                        docker, expected_counts, loopback, ready, require)
+                        expected_counts, loopback, ready, require)
 
 IMPORT_DIR = "/opt/keycloak/data/import"
 ADMIN_ID = "disposable-demo-admin"
@@ -151,17 +151,6 @@ def credential(password):
 
 def admin_environment(secret):
     return [f"{CLIENT_ID}={ADMIN_ID}", f"{CLIENT_SECRET}={secret}"]
-
-
-def pin_local_engine():
-    endpoint = os.environ.get("DOCKER_HOST")
-    if not endpoint or os.environ.get("DOCKER_CONTEXT"):
-        endpoint = docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}").strip()
-    url = urlsplit(endpoint)
-    require(url.scheme == "unix" and not (url.netloc or url.query or url.fragment)
-            and url.path.startswith("/"), "Keycloak requires a local Unix Docker endpoint")
-    os.environ.pop("DOCKER_CONTEXT", None)
-    os.environ["DOCKER_HOST"] = endpoint
 
 
 class Accounts:
@@ -303,7 +292,8 @@ class Accounts:
         return row["Id"]
 
     def user(self):
-        api = Keycloak(self.container(), self.realm_name, self.store["realm_id"], self.admin_secret)
+        api = Keycloak(self.demo.engine, self.container(), self.realm_name,
+                       self.store["realm_id"], self.admin_secret)
         users = []
         for name, user in self.users.items():
             current = api.user_named(name)
@@ -340,7 +330,8 @@ def segment(value):
 
 
 class Keycloak:
-    def __init__(self, container, realm, realm_id, admin_secret):
+    def __init__(self, engine, container, realm, realm_id, admin_secret):
+        self.engine = engine
         self.container = container
         self.realm = "/admin/realms/" + segment(realm)
         self.token = None
@@ -365,8 +356,8 @@ class Keycloak:
             content_type = "application/x-www-form-urlencoded" if form is not None else "application/json"
             headers.extend([f"Content-Type: {content_type}", f"Content-Length: {len(body)}"])
         raw = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + body
-        result = subprocess.run(["docker", "exec", "-i", self.container, "/bin/bash", "-pec", HTTP_RELAY],
-                                input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        result = self.engine.run("exec", "-i", self.container, "/bin/bash", "-pec", HTTP_RELAY,
+                                 input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
         require(result.returncode == 0, f"Keycloak could not {action}")
         with http.client.HTTPResponse(ResponseBuffer(result.stdout)) as response:
             response.begin()
@@ -437,8 +428,7 @@ class PrivateCompose(Demo):
     def compose(self, *args):
         # Config and startup diagnostics can include resolved env-file contents.
         try:
-            return docker("compose", "--project-directory", str(self.directory),
-                          "--project-name", self.project, "--file", str(self.file), *args)
+            return super().compose(*args, report=False)
         except DemoError as error:
             if args[0] != "up":
                 raise
@@ -486,7 +476,7 @@ def main():
             accounts = Accounts(demo, service)
             if action in {"start", "user"}:
                 accounts.prepared()
-                pin_local_engine()
+                demo.verify_engine()
             if action == "start":
                 spec = accounts.service_model(demo.model(resolve_inputs=True))
                 environment = spec.get("environment") or {}

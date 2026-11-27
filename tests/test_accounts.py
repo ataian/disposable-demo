@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_lifecycle import COMPOSE, IMAGE, OWNER, PROJECT, SCRIPTS
+from test_lifecycle import COMPOSE, DAEMON_ID, IMAGE, INFO, OWNER, PROJECT, SCRIPTS, bind_fixture_socket
 
 
 FAKE_DOCKER = r"""#!/usr/bin/env python3
@@ -22,6 +22,12 @@ with (root / "calls").open("a") as log:
     log.write(json.dumps(args) + "\n")
 state_file = root / "engine.json"
 state = json.loads(state_file.read_text())
+if args[:1] == ["--host"]:
+    assert "DOCKER_HOST" not in os.environ and "DOCKER_CONTEXT" not in os.environ
+    args = args[2:]
+if args == ["info", "--format", "{{.ID}}"]:
+    print(state["daemon_id"])
+    sys.exit()
 if args[0] == "compose":
     if args[7] != "config":
         sys.exit("unexpected Compose mutation: " + state["expected_password"])
@@ -103,8 +109,10 @@ class Accounts(unittest.TestCase):
             shutil.copy2(script, self.demo / script.name)
         self.settings = self.demo / "settings.json"
         self.config = self.demo / "demo.json"
+        self.host = bind_fixture_socket(self, self.root / "engine.sock")
         self.config.write_text(json.dumps({
             "project": PROJECT, "url": "http://127.0.0.1:18080", "keycloak_service": "identity",
+            "docker_host": self.host, "docker_daemon_id": DAEMON_ID,
         }))
         self.definition = self.demo / "realm.json"
         self.definition.write_text(json.dumps({
@@ -125,7 +133,7 @@ class Accounts(unittest.TestCase):
         docker.write_text(FAKE_DOCKER)
         docker.chmod(0o755)
         self.env = {**os.environ, "PATH": str(self.root) + ":" + os.environ["PATH"],
-                    "DOCKER_HOST": "unix:///fixture-only", "DOCKER_CONTEXT": "",
+                    "DOCKER_HOST": self.host, "DOCKER_CONTEXT": "",
                     "ACCOUNT_FIXTURE": str(self.root)}
 
     def run_command(self, *args, success=True):
@@ -199,6 +207,7 @@ class Accounts(unittest.TestCase):
         network = f"{PROJECT}_default"
         network_id = "2" * 64
         (self.root / "engine.json").write_text(json.dumps({
+            "daemon_id": DAEMON_ID,
             "realm_id": realm["id"], "expected_password": self.passwords()["reviewer"],
             "model": {"name": PROJECT, "services": {"identity": {
                 "image": "example-keycloak:26", "labels": {OWNER: PROJECT},
@@ -234,11 +243,47 @@ class Accounts(unittest.TestCase):
         self.assertEqual((observed["created"], observed["assigned"]), (1, 2))
         self.assertEqual(self.passwords(), before)
 
+    def test_user_uses_verified_binding_for_compose_and_exec(self):
+        self.prepare()
+        self.engine_fixture()
+        self.run_command(self.demo / "demo.sh", "user")
+        calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
+        prefix = ["--host", self.host]
+        self.assertEqual(calls[0], prefix + INFO)
+        self.assertTrue(all(call[:2] == prefix for call in calls))
+        self.assertIn("compose", {call[2] for call in calls})
+        self.assertIn("exec", {call[2] for call in calls})
+
+    def test_user_refuses_wrong_daemon_without_exec_or_writes(self):
+        self.prepare()
+        self.engine_fixture()
+        engine = self.root / "engine.json"
+        state = json.loads(engine.read_text())
+        state["daemon_id"] = "wrong-fixture-daemon"
+        engine.write_text(json.dumps(state))
+        before = self.record.read_bytes()
+        result = subprocess.run([self.demo / "demo.sh", "user"], cwd=self.root,
+                                env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, "user accepted the wrong daemon")
+        self.assertIn("daemon ID", result.stderr)
+        calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
+        self.assertEqual(calls, [["--host", self.host, *INFO]])
+        self.assertEqual(engine.read_bytes(), json.dumps(state).encode())
+        self.assertEqual(self.record.read_bytes(), before)
+
+    def test_prepare_stays_offline_without_engine_config(self):
+        config = json.loads(self.config.read_text())
+        del config["docker_host"], config["docker_daemon_id"]
+        self.config.write_text(json.dumps(config))
+        self.prepare()
+        self.assertTrue(self.record.is_file())
+        self.assertFalse((self.root / "calls").exists())
+
     def test_refuses_foreign_container_and_runtime_symlinks(self):
         self.prepare()
         self.engine_fixture(wrong_owner=True)
         self.run_command(self.demo / "demo.sh", "user", success=False)
-        self.assertFalse(any(json.loads(line)[0] == "exec"
+        self.assertFalse(any(json.loads(line)[2:3] == ["exec"]
                              for line in (self.root / "calls").read_text().splitlines()))
         outside = self.root / "outside"
         self.record.rename(outside)
