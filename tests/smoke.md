@@ -1,19 +1,32 @@
-# A1–A2 lifecycle smoke
+# Disposable Demo acceptance
 
-## Fixture gate
+## Gate and install
 
-Use an approved disposable sibling project, preferably with a space in its path. Verify its dedicated Docker endpoint, daemon identity, and disposable data root from the fixture record before querying it. Explicitly select that endpoint for all Docker and wrapper commands. If it is unavailable or isolation cannot be established, stop and report the gate. Never fall back to the default daemon.
+- Require approval for a fresh disposable sibling project, disposable Hermes profile and dedicated Docker endpoint. Verify the endpoint, daemon identity and disposable data root from the fixture record before querying Docker. Select the endpoint explicitly for all Engine calls. Stop if isolation is unverified.
+- Record candidate revision or working-tree hashes, fixture path, project name, profile, daemon ID and endpoint, Docker and Compose versions, free loopback ports, and pre-supplied image refs and IDs. Use synthetic data and a non-MTB path with a space. Use a path without dollar signs if Compose escapes them in its rendered bind sources. Keep a foreign fixture control container outside the demo identity. Use no builds, shared stacks, live profiles, gateways or other skills.
+- Install the exact package set in the disposable profile per [README](../README.md). Compare package files with the candidate and verify native skill discovery and links. Start a fresh agent session in that profile with the target root and approved endpoint scope. Ask it to install from the skill without starting services. Record the agent's observed actions. Compare the three installed runtime files byte-for-byte with the package. Verify native per-verb grant readback and retained unrelated entries. A manually prepared fixture can check files and commands. Agent install evidence requires a fresh agent session.
+- Use a supplied HTTP image matching the template's mount and health probe, application PostgreSQL and Keycloak. Select Keycloak's separate storage. Keep the example `review-smoke` client only for this fixture. Choose random presentation passwords, retain an unrelated settings sentinel, and prepare the initial files per the generated guide. Set `DEMO` to the absolute installed directory. Run commands from the fixture's parent.
 
-Record the fixture path, project name, daemon ID and endpoint, Docker and Compose versions, local URL, and pre-supplied image references and IDs. Use a free loopback port and synthetic data. Use an unrelated fixture container as a foreign control. Use the Compose example with a supplied HTTP image that matches the mount and probe, a pre-supplied PostgreSQL dependency, and a unique project name and labels. Do not build images. Start with `owned_image_tags` omitted. Save a sentinel in `settings.json`.
+## Offline checks
 
-Set `DEMO` to the absolute installed directory. Copy the two runtime scripts unchanged. Write the project configuration and guide, then prepare the synthetic index as described there. Run from the project's parent directory.
+Run on the candidate with `TMPDIR` set to a disposable directory outside any real profile.
 
-## Lifecycle
+```sh
+bash -n scripts/demo.sh
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+git diff --check
+```
+
+Use Compose `config --no-env-resolution` at a deliberately nonexistent Unix endpoint to inspect rendered YAML. With prepared private files, also validate resolved configuration without printing it. Check the full model, then Keycloak without application PostgreSQL, then HTTP only. Confirm expected images, health probes, local ports, volume labels, and absence of omitted dependencies and mounts. Keep readback and config evidence free of private values.
+
+## Approved integrated run
 
 ```sh
 "$DEMO/demo.sh" status
 "$DEMO/demo.sh" start
 "$DEMO/demo.sh" status
+"$DEMO/demo.sh" user
+"$DEMO/demo.sh" user
 "$DEMO/demo.sh" stop
 "$DEMO/demo.sh" status
 "$DEMO/demo.sh" start
@@ -23,10 +36,59 @@ Set `DEMO` to the absolute installed directory. Copy the two runtime scripts unc
 "$DEMO/demo.sh" status
 ```
 
-Expect absent, ready, stopped, ready, absent. On each ready state, fetch the configured URL and compare synthetic content. Confirm Docker's actual published bindings and image IDs. Confirm the stopped containers and volumes existed before retire, then verify their absence and the absence of owned networks and `.runtime/`. Verify the control, supplied images, installed files, and settings sentinel survive.
+1. Expect absent, ready, stopped, ready, absent. On ready, fetch the configured web URL. Verify actual loopback bindings and image IDs, not only model values. Check the synthetic SQL row and Keycloak login. Before the first `user`, add a second synthetic user to the retained realm definition with unique name and email and the same demo roles. Verify login for the imported user and the added user after provisioning. Compare the selected passwords locally after repeat and resume. Record only pass or fail. Make a synthetic change to the seeded row before stop. Verify the change survived resume.
+2. Confirm stopped containers and owned volumes existed before retirement. Check absence of owned containers, networks, volumes and `.runtime/` after retirement. Verify the control, supplied images, three scripts, definitions and settings survive.
+3. Prepare again from the guide. Start with the same supplied images. Verify fresh SQL seed and fixture login. Stop and prepare a checked retirement with a disposable foreign container attached to an owned network or binding a runtime path. Require a nonzero refusal and preserved state. Remove only the temporary attachment or consumer, then retry retirement.
+4. Omit application PostgreSQL and its mounts and waits. Keep Keycloak and its distinct volume. Add a healthy service using a pre-supplied image. Prepare inputs and start without changing installed scripts. Verify selected services and login. Retire, then check HTTP-only startup with Keycloak dependencies, mounts and storage omitted. Remove `keycloak_service` and rerun the native grant merge for that selection.
+5. Give the supplied fixture app image two fresh tags, one exclusively demo-owned and one shared control. Record both IDs. Declare only the owned tag and its full image ID. Run `purge`. Check absence of the owned tag and demo resources. Verify the shared and supplied tags, control and settings survive. Remove the mapping and rerun empty `purge`. Verify all remaining images survive.
+6. Prepare inputs and select a nonexistent local application tag with `pull_policy: never`. Require nonzero `start` with the missing ref named. Verify no demo containers and no substitute image.
 
-## Restart and purge
+## Seed and login probes
 
-1. Regenerate the synthetic inputs with the guide. Omit the database and its dependency, then add an independently healthy service using a supplied image. Start without changing either script. Verify the new service, missing DB, and responding URL.
-2. On the fixture endpoint, give the supplied application image two fresh tags, one exclusively demo-owned and one shared control. Record both IDs. Add only the owned tag and its full image ID to `owned_image_tags`. Run `purge`. Verify absent status, absent owned tag through image inventory, unchanged shared and original tags with their expected ID, and intact control and settings.
-3. Remove the ownership mapping and rerun `purge` on the empty demo. Confirm images remain. Prepare inputs and change the app ref to a nonexistent fixture tag with `pull_policy: never`. Run `start` and require nonzero, the missing ref in the diagnostic, and no demo containers or substitute image.
+Use the fixture's explicit Docker endpoint for SQL readback. Adapt the service, DB names and query for a different application.
+
+```sh
+docker compose --project-directory "$DEMO" --project-name "$PROJECT" --file "$DEMO/compose.yaml" \
+  exec -T db psql -X -v ON_ERROR_STOP=1 -U review -d review -Atqc \
+  'SELECT id, note FROM review.demo_items ORDER BY id'
+```
+
+Expect `1|Synthetic review item` on a fresh volume. For resume, check the changed value. For Keycloak, set `KC_ORIGIN` to the verified fixture loopback URL and `DEMO_USER` to the intended synthetic username. Run after readiness from a local shell. This fixture probe authenticates and verifies role claims without emitting credentials or tokens.
+
+```bash
+python3 - "$DEMO" "$KC_ORIGIN" "$DEMO_USER" <<'PY'
+import base64
+import http.client
+import ipaddress
+import json
+from pathlib import Path
+import sys
+from urllib.parse import urlencode, urlsplit
+
+try:
+    demo, origin, username = sys.argv[1:]
+    url = urlsplit(origin)
+    assert url.scheme == "http" and ipaddress.ip_address(url.hostname).is_loopback
+    assert url.port and not (url.username or url.password or url.path or url.query or url.fragment)
+    saved = json.loads((Path(demo) / ".runtime/accounts.json").read_text())["accounts"][username]
+    realm_path = "/realms/review"
+    body = urlencode({"grant_type": "password", "client_id": "review-smoke",
+                      "username": username, "password": saved["password"]})
+    conn = http.client.HTTPConnection(url.hostname, url.port, timeout=10)
+    try:
+        conn.request("POST", realm_path + "/protocol/openid-connect/token", body,
+                     {"Content-Type": "application/x-www-form-urlencoded"})
+        response = conn.getresponse()
+        assert response.status == 200
+        payload = json.load(response)["access_token"].split(".")[1]
+    finally:
+        conn.close()
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert claims["iss"] == origin + realm_path and claims["preferred_username"] == username
+    assert "reviewer" in claims["realm_access"]["roles"]
+    assert "view" in claims["resource_access"]["review-web"]["roles"]
+except Exception:
+    sys.exit("Fixture login or role check failed")
+print("Fixture login and role checks passed")
+PY
+```

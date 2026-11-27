@@ -19,7 +19,7 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/]
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/"]
       interval: 3s
       timeout: 2s
       retries: 20
@@ -38,11 +38,60 @@ services:
       POSTGRES_PASSWORD: synthetic-review-only
     volumes:
       - database:/var/lib/postgresql/data
+      - type: bind
+        source: ./.runtime/10-init.sql
+        target: /docker-entrypoint-initdb.d/10-init.sql
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./.runtime/20-seed.sql
+        target: /docker-entrypoint-initdb.d/20-seed.sql
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, review, -d, review]
       interval: 3s
       timeout: 2s
       retries: 20
+
+  # Independent of application PostgreSQL. dev-file uses the dedicated volume below.
+  identity:
+    image: quay.io/keycloak/keycloak:26.3.5
+    pull_policy: missing
+    labels: *demo-labels
+    # Set the UID that owns the generated 0600 import as seen by the Engine.
+    user: "1000:0"
+    command: [start-dev, --import-realm]
+    env_file: ./.runtime/keycloak.env
+    environment:
+      KC_DB: dev-file
+      KC_HEALTH_ENABLED: "true"
+      KC_HTTP_ACCESS_LOG_ENABLED: "false"
+    ports:
+      - "127.0.0.1:18081:8080"
+    volumes:
+      - identity-data:/opt/keycloak/data
+      - type: bind
+        source: ./.runtime/review-realm.json
+        target: /opt/keycloak/data/import/review-realm.json
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000;
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
+          read -r -t 2 protocol status tail <&3;
+          test "$$status" = 200
+      interval: 5s
+      timeout: 3s
+      retries: 30
 
 networks:
   default:
@@ -50,4 +99,6 @@ networks:
 
 volumes:
   database:
+    labels: *demo-labels
+  identity-data:
     labels: *demo-labels

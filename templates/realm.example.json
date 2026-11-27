@@ -1,0 +1,42 @@
+{
+  "realm": "review",
+  "enabled": true,
+  "sslRequired": "none",
+  "adminEventsDetailsEnabled": false,
+  "registrationAllowed": false,
+  "roles": {
+    "realm": [{"name": "reviewer"}],
+    "client": {"review-web": [{"name": "view"}]}
+  },
+  "clients": [
+    {
+      "clientId": "review-web",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://127.0.0.1:18080/callback"],
+      "webOrigins": ["http://127.0.0.1:18080"]
+    },
+    {
+      "clientId": "review-smoke",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true
+    }
+  ],
+  "users": [
+    {
+      "username": "reviewer",
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Reviewer",
+      "email": "reviewer@example.invalid",
+      "emailVerified": true,
+      "realmRoles": ["reviewer"],
+      "clientRoles": {"review-web": ["view"]}
+    }
+  ]
+}
