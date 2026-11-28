@@ -35,15 +35,13 @@ def require(condition, message):
 
 
 class DockerEngine:
-    def __init__(self, host, daemon_id):
+    def __init__(self, host):
         require(isinstance(host, str) and host.isprintable() and host == host.strip()
                 and host.startswith("unix:///")
                 and not any(char in host for char in "%?#"), "Expected an approved Docker Unix socket")
         self.socket = Path(host.removeprefix("unix://"))
         require(host == f"unix://{self.socket}" and self.socket.anchor == "/" and ".." not in self.socket.parts,
                 "Expected a normalized Docker Unix socket path")
-        require(isinstance(daemon_id, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:_-]*", daemon_id),
-                "Expected a trusted Docker daemon ID in demo.json")
         self.env = os.environ.copy()
         require(self.env.pop("DOCKER_HOST", "") in ("", host) and
                 not self.env.pop("DOCKER_CONTEXT", ""), "Docker environment conflicts with the approved endpoint")
@@ -57,10 +55,10 @@ class DockerEngine:
                     "Approved Docker socket has an untrusted parent directory")
         self.identity = self.socket_identity()
         try:
-            actual = self.output("info", "--format", "{{.ID}}", timeout=10).strip()
+            version = self.output("info", "--format", "{{.ServerVersion}}", timeout=10).strip()
         except (OSError, subprocess.SubprocessError, DemoError):
-            raise DemoError("Could not verify the approved Docker daemon ID") from None
-        require(actual == daemon_id, "Docker daemon ID does not match demo.json")
+            version = ""
+        require(version, "Could not reach the configured local Docker Engine")
 
     def socket_identity(self):
         try:
@@ -141,7 +139,6 @@ class Demo:
         self.file = directory / "compose.yaml"
         settings = json.loads((directory / "demo.json").read_text())
         self.docker_host = settings.get("docker_host")
-        self.docker_daemon_id = settings.get("docker_daemon_id")
         self.project = settings["project"]
         require(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", self.project), "Invalid demo project name")
         self.owned_image_tags = settings.get("owned_image_tags", {})
@@ -152,7 +149,7 @@ class Demo:
                 url.username is None and url.password is None, "Expected a local demo URL")
 
     def verify_engine(self):
-        self.engine = DockerEngine(self.docker_host, self.docker_daemon_id)
+        self.engine = DockerEngine(self.docker_host)
 
     def compose(self, *args, report=True):
         return self.engine.output("compose", "--project-directory", str(self.directory),

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_lifecycle import COMPOSE, DAEMON_ID, IMAGE, INFO, OWNER, PROJECT, SCRIPTS, bind_fixture_socket
+from test_lifecycle import COMPOSE, IMAGE, INFO, OWNER, PROJECT, SCRIPTS, bind_fixture_socket
 
 
 FAKE_DOCKER = r"""#!/usr/bin/env python3
@@ -25,10 +25,15 @@ state = json.loads(state_file.read_text())
 if args[:1] == ["--host"]:
     assert "DOCKER_HOST" not in os.environ and "DOCKER_CONTEXT" not in os.environ
     args = args[2:]
-if args == ["info", "--format", "{{.ID}}"]:
-    print(state["daemon_id"])
+if args == ["info", "--format", "{{.ServerVersion}}"]:
+    if state.get("info_failed"):
+        sys.exit("synthetic info failure")
+    if not state.get("info_empty"):
+        print("28.0.0")
     sys.exit()
 if args[0] == "compose":
+    if args[7] == "up" and state.get("allow_up"):
+        sys.exit()
     if args[7] != "config":
         sys.exit("unexpected Compose mutation: " + state["expected_password"])
     print(json.dumps(state["model"]))
@@ -112,7 +117,7 @@ class Accounts(unittest.TestCase):
         self.host = bind_fixture_socket(self, self.root / "engine.sock")
         self.config.write_text(json.dumps({
             "project": PROJECT, "url": "http://127.0.0.1:18080", "keycloak_service": "identity",
-            "docker_host": self.host, "docker_daemon_id": DAEMON_ID,
+            "docker_host": self.host,
         }))
         self.definition = self.demo / "realm.json"
         self.definition.write_text(json.dumps({
@@ -207,7 +212,6 @@ class Accounts(unittest.TestCase):
         network = f"{PROJECT}_default"
         network_id = "2" * 64
         (self.root / "engine.json").write_text(json.dumps({
-            "daemon_id": DAEMON_ID,
             "realm_id": realm["id"], "expected_password": self.passwords()["reviewer"],
             "model": {"name": PROJECT, "services": {"identity": {
                 "image": "example-keycloak:26", "labels": {OWNER: PROJECT},
@@ -254,26 +258,45 @@ class Accounts(unittest.TestCase):
         self.assertIn("compose", {call[2] for call in calls})
         self.assertIn("exec", {call[2] for call in calls})
 
-    def test_user_refuses_wrong_daemon_without_exec_or_writes(self):
+    def test_auth_start_uses_verified_binding_for_compose(self):
         self.prepare()
         self.engine_fixture()
         engine = self.root / "engine.json"
         state = json.loads(engine.read_text())
-        state["daemon_id"] = "wrong-fixture-daemon"
+        state["allow_up"] = True
+        state["model"]["services"]["identity"]["environment"] = dict(
+            item.split("=", 1) for item in state["container"]["Config"]["Env"])
         engine.write_text(json.dumps(state))
-        before = self.record.read_bytes()
-        result = subprocess.run([self.demo / "demo.sh", "user"], cwd=self.root,
-                                env=self.env, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0, "user accepted the wrong daemon")
-        self.assertIn("daemon ID", result.stderr)
+        self.run_command(self.demo / "demo.sh", "start")
         calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
-        self.assertEqual(calls, [["--host", self.host, *INFO]])
-        self.assertEqual(engine.read_bytes(), json.dumps(state).encode())
-        self.assertEqual(self.record.read_bytes(), before)
+        prefix = ["--host", self.host]
+        self.assertEqual(calls[0], prefix + INFO)
+        self.assertTrue(all(call[:2] == prefix for call in calls))
+        self.assertIn(["up", "--detach", "--no-build", "--wait", "--wait-timeout", "180"],
+                      [call[9:] for call in calls if call[2] == "compose"])
+
+    def test_user_refuses_failed_or_empty_preflight_without_exec_or_writes(self):
+        self.prepare()
+        self.engine_fixture()
+        engine = self.root / "engine.json"
+        state = json.loads(engine.read_text())
+        before = self.record.read_bytes()
+        log = self.root / "calls"
+        for mode in ("info_failed", "info_empty"):
+            with self.subTest(mode=mode):
+                engine_bytes = json.dumps({**state, mode: True}).encode()
+                engine.write_bytes(engine_bytes)
+                log.unlink(missing_ok=True)
+                result = self.run_command(self.demo / "demo.sh", "user", success=False)
+                self.assertIn("Could not reach the configured local Docker Engine", result.stderr)
+                self.assertEqual([json.loads(line) for line in log.read_text().splitlines()],
+                                 [["--host", self.host, *INFO]])
+                self.assertEqual(engine.read_bytes(), engine_bytes)
+                self.assertEqual(self.record.read_bytes(), before)
 
     def test_prepare_stays_offline_without_engine_config(self):
         config = json.loads(self.config.read_text())
-        del config["docker_host"], config["docker_daemon_id"]
+        del config["docker_host"]
         self.config.write_text(json.dumps(config))
         self.prepare()
         self.assertTrue(self.record.is_file())
