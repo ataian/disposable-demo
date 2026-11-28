@@ -37,6 +37,5 @@ Run the absolute installed `demo.sh` path with one verb. Engine operations first
 - `user` when Keycloak is selected and ready. Verify the demo instance, provision missing users and roles, and preserve existing passwords. Use the private `.runtime/accounts.json` for direct operator handover. Keep credentials out of chat, logs, command arguments, and verification evidence.
 - `retire` removes verified demo-owned Docker resources and `.runtime/`. Keep installation, settings, and images.
 - `purge` also removes the declared owned tags that still identify the recorded images. An empty mapping removes no images.
-- On failed inspection, ambiguous ownership, or foreign use, stop and report the affected resource. Preserve runtime state for a checked retry.
 
 Acceptance uses only an approved disposable fixture and isolated Docker endpoint. Use the [lifecycle recipe](tests/smoke.md).
