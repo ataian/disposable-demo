@@ -1,4 +1,4 @@
-# Disposable Demo 0.2.1
+# Disposable Demo 0.2.2
 
 Run supplied images for a short local review. The owner walks through the application at a loopback URL.
 
