@@ -1,7 +1,7 @@
 ---
 name: disposable-demo
 description: Install and operate a short-lived, loopback-only review demo from supplied application images.
-version: 0.2.2
+version: 0.2.3
 ---
 
 # Disposable Demo
@@ -22,7 +22,8 @@ Run the absolute installed `demo.sh` path with one verb. Stop and report a faile
 
 - When application images need building, use the build verb documented for the project's installed development environment; do not require a host toolchain. If no development environment is installed, use the project's documented build procedure. Put the supplied application image refs in Compose. After preparing inputs, run `start`. Run `status` to confirm readiness and compare the actual image IDs with the supplied build's IDs. Open the local URL.
 - `stop` preserves state. Resume with `start` using the same inputs and settings.
-- `user` when Keycloak is selected and ready. Verify the demo instance, provision missing users and roles, and preserve existing passwords. Use the private `.runtime/accounts.json` for direct operator handover. Keep credentials out of chat, logs, command arguments, and verification evidence.
+- `user` when Keycloak is selected and ready. Verify the demo instance, provision missing users and roles, and preserve existing passwords.
+- For a demo with user accounts, the completion report MUST include the username, role, and effective provisioned password of each intended demo user. Use `.runtime/accounts.json` for Keycloak or the project's account record for other authentication. If an effective password is unavailable, report the blocked handover rather than guessing from settings. Exclude bootstrap and service credentials and tokens from the report. Keep credentials out of logs, command arguments, and verification evidence.
 - `retire` removes verified demo-owned Docker resources and `.runtime/`. Keep installation, settings, and images.
 - `purge` also removes the declared owned tags that still identify the recorded images. An empty mapping removes no images.
 

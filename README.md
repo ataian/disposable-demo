@@ -1,4 +1,4 @@
-# Disposable Demo 0.2.2
+# Disposable Demo 0.2.3
 
 Run supplied images for a short local review. The owner walks through the application at a loopback URL.
 
@@ -41,7 +41,7 @@ Invalid settings fail before preparation, authenticated startup, or provisioning
 
 Set `DEMO` to the absolute project `demo/` directory. For Keycloak, run `python3 -I "$DEMO/demo_accounts.py" prepare` on initial setup or after retirement. The helper derives the private `.runtime/<realm>-realm.json`, `.runtime/keycloak.env` and `.runtime/accounts.json` from the nonsecret `realm.json` and settings. Keep runtime mode `0700` and generated credential files mode `0600`. Use the Keycloak UID that can read the import under the selected Engine's UID mapping. The example uses Keycloak 26, Bash and its native bootstrap service account. [Keycloak bootstrap configuration](https://www.keycloak.org/server/bootstrap-admin-recovery)
 
-`user` runs native Admin API calls through the verified container's loopback on an owned Compose network. Authenticated operation uses a local Unix Docker endpoint. Disable Keycloak HTTP access logs and admin event details. A realm or existing user identity that disagrees with the private record blocks provisioning. If an interrupted create leaves a user whose ID was never verified, resolve the ambiguity before retry or retire and prepare the disposable instance again. Never reset an ambiguous account to make a retry pass. After successful provisioning, the operator opens `.runtime/accounts.json` in a private local editor and reads only the intended user's entry for handover. Keep passwords and tokens out of output and evidence.
+`user` runs native Admin API calls through the verified container's loopback on an owned Compose network. Authenticated operation uses a local Unix Docker endpoint. Disable Keycloak HTTP access logs and admin event details. A realm or existing user identity that disagrees with the private record blocks provisioning. If an interrupted create leaves a user whose ID was never verified, resolve the ambiguity before retry or retire and prepare the disposable instance again. Never reset an ambiguous account to make a retry pass. After successful provisioning, use only the intended demo users' entries in `.runtime/accounts.json` for the [completion report](SKILL.md#operate).
 
 ## Profile grants
 
