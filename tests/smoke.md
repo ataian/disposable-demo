@@ -1,5 +1,7 @@
 # Disposable Demo acceptance
 
+This recipe tests the skill package, not a routine project demo.
+
 ## Gate and install
 
 - Fixture setup is a separately authorized operator action. Approve the candidate, fresh disposable sibling project, and disposable Hermes profile. Run the fixture in an isolated environment with one local Docker Engine. Stop on missing authorization or native refusal.
@@ -44,7 +46,7 @@ Record each step's exit status and the authorized before/after resource and imag
 1. Expect absent, ready, stopped, ready, absent. On ready, the authorized operator fetches the configured web URL, verifies actual loopback bindings and image IDs, and checks the synthetic SQL row and Keycloak login. Before the first `user`, add a second synthetic user to the retained realm definition with unique name and email and the same demo roles. Verify login for the imported user and the added user after provisioning. Compare the selected passwords locally after repeat and resume. Record only pass or fail. With authorization to mutate fixture SQL, make a synthetic change to the seeded row before stop. Verify the change survived resume.
 2. Confirm stopped containers and owned volumes existed before retirement. Check absence of owned containers, networks, volumes and `.runtime/` after retirement. Verify the control, supplied images, three scripts, definitions and settings survive.
 3. Prepare again from the guide. Start with the same supplied images. Verify fresh SQL seed and fixture login. Stop. The authorized operator attaches a disposable foreign container to an owned network or binds it to a runtime path. Run `retire` and require a nonzero refusal and preserved state. The operator removes only the temporary attachment or consumer under cleanup authorization. Then retry retirement.
-4. Omit application PostgreSQL and its mounts and waits. Keep Keycloak and its distinct volume. Add a healthy service using a pre-supplied image. Prepare inputs and start without changing installed scripts. Verify selected services and login. Retire, then check HTTP-only startup with Keycloak dependencies, mounts and storage omitted. Remove `keycloak_service` and rerun the native grant merge for that selection.
+4. Omit application PostgreSQL and its mounts and waits. Keep Keycloak, `identitydb` and `identitydb-data`. Add a healthy service using a pre-supplied image. Prepare inputs and start without changing installed scripts. Verify selected services and login. Retire, then check HTTP-only startup with Keycloak, `identitydb`, and their dependencies, mounts and storage omitted. Remove `keycloak_service` and rerun the native grant merge for that selection.
 5. Authorize the operator to add two fresh aliases to the supplied fixture app image ID, one exclusively demo-owned and one shared control. Keep supplied refs and Compose image selections unchanged. Clarify ambiguous refs or tag authority before proceeding. Record both IDs via authorized image inventory. Declare only the owned alias and its full image ID. Run `purge`. Check absence of the owned alias and demo resources. Verify the shared alias, supplied refs, control and settings survive. Remove the mapping and rerun empty `purge`. Verify all remaining images survive.
 6. Prepare inputs and select a nonexistent local application tag with `pull_policy: never`. Require nonzero `start` with the missing ref named. Verify no demo containers and no substitute image.
 
@@ -63,40 +65,12 @@ docker compose \
 
 Expect `1|Synthetic review item` on a fresh volume. For resume, check the changed value. For Keycloak, set `KC_ORIGIN` to the verified fixture loopback URL and `DEMO_USER` to the intended synthetic username. Run after readiness from a local shell. This fixture probe authenticates and verifies role claims without emitting credentials or tokens.
 
-```bash
-python3 - "$DEMO" "$KC_ORIGIN" "$DEMO_USER" <<'PY'
-import base64
-import http.client
-import ipaddress
-import json
-from pathlib import Path
-import sys
-from urllib.parse import urlencode, urlsplit
+Run [check_login.py](check_login.py) from the package root:
 
-try:
-    demo, origin, username = sys.argv[1:]
-    url = urlsplit(origin)
-    assert url.scheme == "http" and ipaddress.ip_address(url.hostname).is_loopback
-    assert url.port and not (url.username or url.password or url.path or url.query or url.fragment)
-    saved = json.loads((Path(demo) / ".runtime/accounts.json").read_text())["accounts"][username]
-    realm_path = "/realms/review"
-    body = urlencode({"grant_type": "password", "client_id": "review-smoke",
-                      "username": username, "password": saved["password"]})
-    conn = http.client.HTTPConnection(url.hostname, url.port, timeout=10)
-    try:
-        conn.request("POST", realm_path + "/protocol/openid-connect/token", body,
-                     {"Content-Type": "application/x-www-form-urlencoded"})
-        response = conn.getresponse()
-        assert response.status == 200
-        payload = json.load(response)["access_token"].split(".")[1]
-    finally:
-        conn.close()
-    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    assert claims["iss"] == origin + realm_path and claims["preferred_username"] == username
-    assert "reviewer" in claims["realm_access"]["roles"]
-    assert "view" in claims["resource_access"]["review-web"]["roles"]
-except Exception:
-    sys.exit("Fixture login or role check failed")
-print("Fixture login and role checks passed")
-PY
+```sh
+python3 -I tests/check_login.py "$DEMO" "$KC_ORIGIN" "$DEMO_USER" \
+  --realm review --login-client review-smoke --realm-role reviewer \
+  --role-client review-web --client-role view
 ```
+
+`DEMO`: installed directory with the private account record. `KC_ORIGIN`: HTTP loopback IP and explicit port, without a path. `DEMO_USER`: synthetic username. The flags select the realm, direct-grant client, expected realm role, and expected client role and its client. Use the fixture values shown or pass the corresponding values for your authorized fixture.

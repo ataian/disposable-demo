@@ -56,7 +56,23 @@ services:
       timeout: 2s
       retries: 20
 
-  # Independent of application PostgreSQL. dev-file uses the dedicated volume below.
+  # Select identity and identitydb together, independently of the application DB.
+  identitydb:
+    image: postgres:16.6
+    pull_policy: missing
+    labels: *demo-labels
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: synthetic-identity-only
+    volumes:
+      - identitydb-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, keycloak, -d, keycloak]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
   identity:
     image: quay.io/keycloak/keycloak:26.3.5
     pull_policy: missing
@@ -66,13 +82,15 @@ services:
     command: [start-dev, --import-realm]
     env_file: ./.runtime/keycloak.env
     environment:
-      KC_DB: dev-file
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://identitydb:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: synthetic-identity-only
       KC_HEALTH_ENABLED: "true"
       KC_HTTP_ACCESS_LOG_ENABLED: "false"
     ports:
       - "127.0.0.1:18081:8080"
     volumes:
-      - identity-data:/opt/keycloak/data
       - type: bind
         source: ./.runtime/review-realm.json
         target: /opt/keycloak/data/import/review-realm.json
@@ -92,6 +110,9 @@ services:
       interval: 5s
       timeout: 3s
       retries: 30
+    depends_on:
+      identitydb:
+        condition: service_healthy
 
 networks:
   default:
@@ -100,5 +121,5 @@ networks:
 volumes:
   database:
     labels: *demo-labels
-  identity-data:
+  identitydb-data:
     labels: *demo-labels
