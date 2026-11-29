@@ -2,16 +2,15 @@
 
 ## Gate and install
 
-- Fixture setup is a separately authorized operator action. Approve the current candidate, fresh disposable sibling project, disposable Hermes profile and dedicated local Unix socket. From the trusted fixture record, verify the approved socket and disposable data root before querying Docker. Verify independent fixture identity evidence (such as an expected daemon ID) before the run if the isolation approval requires it. Preset `docker_host` in `demo.json` from the trusted fixture record. Stop on unverified isolation, missing authorization or native refusal.
-  During operator setup, canonicalize the socket path. Use the approved real path without symlinks in `docker_host` and for direct Engine calls. If the canonical path differs from the authorized path, obtain explicit scope for it before use.
-- Record installed candidate revision or working-tree hashes, fixture path, project name, profile, actual socket, any identity evidence required by the isolation approval, Docker and Compose versions, free loopback ports, and pre-supplied image refs and IDs. Use synthetic data and a non-MTB path with a space. Use a path without dollar signs if Compose escapes them in its rendered bind sources. Keep a foreign fixture control container outside the demo identity. Use no builds, shared stacks, live profiles, gateways or other skills.
-- Install the exact package set in the disposable profile per [README](../README.md). Compare package files with the candidate and verify native skill discovery and links. Start a fresh agent session in that profile with the target root and approved endpoint scope. Ask it to install from the skill without starting services. Record the agent's observed actions. Compare the three installed runtime files byte-for-byte with the package. Verify native per-verb grant readback and retained unrelated entries. A manually prepared fixture can check files and commands. Agent install evidence requires a fresh agent session.
+- Fixture setup is a separately authorized operator action. Approve the candidate, fresh disposable sibling project, and disposable Hermes profile. Run the fixture in an isolated environment with one local Docker Engine. Stop on missing authorization or native refusal.
+- Record installed candidate revision or working-tree hashes, fixture path, project name, profile, Docker and Compose versions, and pre-supplied image refs and IDs. Use synthetic data and a non-MTB path with a space. Use a path without dollar signs if Compose escapes them in its rendered bind sources. Keep a foreign fixture control container outside the demo identity. Use no builds, shared stacks, live profiles, gateways or other skills.
+- Install the exact package set in the disposable profile per [README](../README.md). Compare package files with the candidate and verify native skill discovery and links. Start a fresh agent session in that profile with the target root. Ask it to install from the skill without starting services. Record the agent's observed actions. Compare the three installed runtime files byte-for-byte with the package. Verify native per-verb grant readback and retained unrelated entries. A manually prepared fixture can check files and commands. Agent install evidence requires a fresh agent session.
 - Use a supplied HTTP image matching the template's mount and health probe, application PostgreSQL and Keycloak. Select Keycloak's separate storage. Keep the example `review-smoke` client only for this fixture. Choose random presentation passwords, retain an unrelated settings sentinel, and prepare the initial files per the generated guide. Set `DEMO` to the absolute installed directory. Run commands from the fixture's parent.
-- Separately authorize operator evidence collection and fixture cleanup. Direct SQL and login probes, image and resource inventory, control attachment and removal, tag creation and cleanup of operator-created fixtures each require scope for the intended action. Use the same verified socket for direct Engine calls. Stop at any missing authorization or refusal.
+- Separately authorize operator evidence collection and fixture cleanup. Direct SQL and login probes, image and resource inventory, control attachment and removal, tag creation and cleanup of operator-created fixtures each require scope for the intended action. Stop at any missing authorization or refusal.
 
 ## Offline checks
 
-Run on the candidate with `TMPDIR` set to a short, private disposable directory outside any real profile. Verify trusted ownership and permissions for its ancestry per [runtime requirements](../README.md#runtime). The reviewer's default scratch directory was group-writable, and a long path under the evidence directory exceeded Linux's `AF_UNIX` path limit. A verified private, short `XDG_RUNTIME_DIR` is suitable for a disposable subdirectory.
+Run on the candidate. The unit tests substitute a Docker stub.
 
 ```sh
 bash -n scripts/demo.sh
@@ -19,11 +18,11 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 git diff --check
 ```
 
-Use Compose `config --no-env-resolution` at a deliberately nonexistent Unix endpoint to inspect rendered YAML. With prepared private files, also validate resolved configuration without printing it. Check the full model, then Keycloak without application PostgreSQL, then HTTP only. Confirm expected images, health probes, local ports, volume labels, and absence of omitted dependencies and mounts. Keep readback and config evidence free of private values.
+Use Compose `config --no-env-resolution` to inspect rendered YAML. With prepared private files, also validate resolved configuration without printing it. Check the full model, then Keycloak without application PostgreSQL, then HTTP only. Confirm expected images, health probes, local ports, volume labels, and absence of omitted dependencies and mounts. Keep readback and config evidence free of private values.
 
 ## Approved integrated run
 
-The `"$DEMO/demo.sh"` lines below are templates. For each step, submit the literal canonical shell-quoted installed script path plus one verb, exactly as read back. Do not submit the variable expression, a shell wrapper or a batch. Perform the checks and input changes at the indicated states. The runtime validates the approved socket and checks reachability before Engine operations. Respect native refusals for routine commands and separately authorized operator actions.
+The `"$DEMO/demo.sh"` lines below are templates. For each step, submit the literal canonical shell-quoted installed script path plus one verb, exactly as read back. Do not submit the variable expression, a shell wrapper or a batch. Perform the checks and input changes at the indicated states. Respect native refusals for routine commands and separately authorized operator actions.
 
 Record each step's exit status and the authorized before/after resource and image inventory separately from offline stub results. For Keycloak, record Bash availability, the effective import UID and its ability to read the private import, and bootstrap-client and role-mapping results. Omit credentials and tokens.
 
@@ -53,10 +52,10 @@ After recording the assertions, the operator cleans up only fixture resources co
 
 ## Seed and login probes
 
-For authorized operator SQL readback, set `APPROVED_DOCKER_HOST` from the verified fixture record. Adapt the service, DB names and query for a different application.
+For authorized operator SQL readback, adapt the service, DB names and query for a different application.
 
 ```sh
-docker --host "${APPROVED_DOCKER_HOST:?Use the verified fixture socket}" compose \
+docker compose \
   --project-directory "$DEMO" --project-name "$PROJECT" --file "$DEMO/compose.yaml" \
   exec -T db psql -X -v ON_ERROR_STOP=1 -U review -d review -Atqc \
   'SELECT id, note FROM review.demo_items ORDER BY id'

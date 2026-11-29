@@ -1,7 +1,7 @@
 ---
 name: disposable-demo
 description: Install and operate a short-lived, loopback-only review demo from supplied application images.
-version: 0.1.0
+version: 0.2.0
 ---
 
 # Disposable Demo
@@ -13,7 +13,6 @@ Use when the project owner wants to review a supplied application locally with s
 1. Ask for the target project root. Inspect service dependencies, supplied image references, startup and readiness, persistent paths, initialization order, and the browser entrypoint. Confirm which endpoints the owner wants on loopback.
 2. Create `<project>/demo/`. Copy [demo.sh](scripts/demo.sh), [demo_state.py](scripts/demo_state.py), and [demo_accounts.py](scripts/demo_accounts.py) unchanged into it. Keep `demo.sh` executable. Preserve existing settings and demo identity on reinstall.
 3. Write `demo.json` with a unique, stable Compose `project` and a loopback HTTP(S) `url`. Set `keycloak_service` to the Compose service name only when selecting Keycloak. Optional `owned_image_tags` maps explicitly demo-owned tags to full Engine image IDs. Omit the mapping unless exact tag ownership is known. Never claim an existing shared, application, or registry tag merely because Compose uses it.
-   - Set `docker_host` from trusted, operator-approved install or fixture configuration. Use one real, absolute local Unix socket per [runtime requirements](README.md#runtime). Preserve the binding on reinstall. Obtain operator confirmation before changing it.
 4. Generate concrete `compose.yaml` and adjacent `AGENTS.md` from [the Compose example](templates/compose.yaml) and [operating guide](templates/AGENTS.md). Select only needed services. Put project-specific preparation and read-only seed checks in the guide. Keep Compose definitions and their interpolation inputs available after teardown.
 5. Exclude `.runtime/` and `settings.json` from target version control before writing either. Select application PostgreSQL independently of Keycloak and its storage. Delete omitted modules' dependencies, mounts and unused volumes. Prepare fresh synthetic inputs before first start and after retirement. Create the application database before migrations. Seed after the schema exists. Preserve populated data on resume. Adapt [init SQL](templates/init.example.sql) and [seed SQL](templates/seed.example.sql) to the actual schema order.
 6. For authenticated setup, read local `settings.json` privately. If a password policy already exists, use it. Otherwise offer shared or per-account passwords once and save the owner's choice privately with mode `0600`. Preserve unrelated keys. An absent policy uses `test1234` without prompting during operation. Stop on malformed settings. See [settings and grants](README.md).
@@ -30,12 +29,12 @@ Use when the project owner wants to review a supplied application locally with s
 
 ## Operate
 
-Run the absolute installed `demo.sh` path with one verb. Engine operations first validate the approved socket and check reachability. Stop on a failed check or native refusal. See [runtime requirements and command behavior](README.md).
+Run the absolute installed `demo.sh` path with one verb. Stop and report a failed operation or native refusal. See [runtime requirements and command behavior](README.md#runtime).
 
-- `start` after inputs are ready. Confirm readiness, actual image IDs in `status`, and the local URL.
+- Build application images through the project's build procedure when needed. Put the supplied application image refs in Compose. After preparing inputs, run `start`. Run `status` to confirm readiness and compare the actual image IDs with the supplied build's IDs. Open the local URL.
 - `stop` preserves state. Resume with `start` using the same inputs and settings.
 - `user` when Keycloak is selected and ready. Verify the demo instance, provision missing users and roles, and preserve existing passwords. Use the private `.runtime/accounts.json` for direct operator handover. Keep credentials out of chat, logs, command arguments, and verification evidence.
 - `retire` removes verified demo-owned Docker resources and `.runtime/`. Keep installation, settings, and images.
 - `purge` also removes the declared owned tags that still identify the recorded images. An empty mapping removes no images.
 
-Acceptance uses only an approved disposable fixture and isolated Docker endpoint. Use the [lifecycle recipe](tests/smoke.md).
+For package acceptance, use the [approved disposable fixture recipe](tests/smoke.md).

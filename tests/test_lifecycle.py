@@ -2,7 +2,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import tempfile
 import unittest
@@ -13,14 +12,6 @@ PROJECT = "fixture-a101"
 OWNER = "io.disposable-demo.owner"
 COMPOSE = "com.docker.compose."
 IMAGE = "sha256:" + "a" * 64
-INFO = ["info", "--format", "{{.ServerVersion}}"]
-
-
-def bind_fixture_socket(test, path):
-    listener = socket.socket(socket.AF_UNIX)
-    test.addCleanup(listener.close)
-    listener.bind(str(path))
-    return f"unix://{path}"
 
 DOCKER = r"""#!/usr/bin/env python3
 import json
@@ -33,17 +24,7 @@ path = Path(os.environ["FAKE_STATE"])
 state = json.loads(path.read_text())
 with path.with_suffix(".calls").open("a") as log:
     log.write(json.dumps(args) + "\n")
-if args[:1] == ["--host"]:
-    assert "DOCKER_HOST" not in os.environ and "DOCKER_CONTEXT" not in os.environ
-    args = args[2:]
-if args == ["info", "--format", "{{.ServerVersion}}"]:
-    if state.get("info_failed"):
-        sys.exit("synthetic info failure")
-    if state.get("replacement_socket"):
-        Path(state["replacement_socket"]).replace(path.parent / "engine.sock")
-    if not state.get("info_empty"):
-        print("28.0.0")
-    sys.exit()
+
 if args[:1] == ["compose"]:
     if args[7] == "config":
         print(json.dumps(state["model"]))
@@ -148,10 +129,7 @@ class Lifecycle(unittest.TestCase):
         self.demo.mkdir(parents=True)
         for script in SCRIPTS.glob("demo*"):
             shutil.copy2(script, self.demo)
-        self.host = bind_fixture_socket(self, self.parent / "engine.sock")
-        self.config = {"project": PROJECT, "url": "http://127.0.0.1:18080",
-                       "docker_host": self.host}
-        self.env = {**os.environ, "DOCKER_HOST": "", "DOCKER_CONTEXT": ""}
+        self.config = {"project": PROJECT, "url": "http://127.0.0.1:18080"}
         (self.demo / "compose.yaml").touch()
         docker = self.parent / "docker"
         docker.write_text(DOCKER)
@@ -177,108 +155,29 @@ class Lifecycle(unittest.TestCase):
         (self.demo / "demo.json").write_bytes(config_bytes)
         result = subprocess.run(
             [str(self.demo / "demo.sh"), verb], cwd=self.parent,
-            env={**self.env, "PATH": f"{self.parent}:{os.environ['PATH']}",
+            env={**os.environ, "PATH": f"{self.parent}:{os.environ['PATH']}",
                  "FAKE_STATE": str(self.state_path)},
             capture_output=True, text=True,
         )
         self.state = json.loads(self.state_path.read_text())
         calls = self.state_path.with_suffix(".calls")
-        self.raw_calls = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
-        self.calls = [call[2:] if call[:1] == ["--host"] else call for call in self.raw_calls]
+        self.calls = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
         return result
 
-    def test_engine_binding_precedes_every_lifecycle_verb(self):
-        prefix = ["--host", self.host]
-        for verb in ("start", "status", "stop", "retire", "purge"):
-            with self.subTest(verb=verb):
-                self.assert_success(self.invoke(verb))
-                self.assertEqual(self.raw_calls[0], prefix + INFO)
-                self.assertTrue(all(call[:2] == prefix for call in self.raw_calls))
-
-    def test_legacy_engine_field_is_ignored_and_config_bytes_are_preserved(self):
-        self.config["docker_daemon_id"] = "stale-engine"
+    def test_legacy_engine_fields_are_ignored_and_config_bytes_are_preserved(self):
+        self.config.update(docker_host="unix:///removed.sock", docker_daemon_id="stale-engine")
         config_bytes = ("  " + json.dumps(self.config, indent=2) + "\n").encode()
         result = self.invoke("status", config_bytes=config_bytes)
         self.assert_success(result)
         self.assertIn(f"{PROJECT}: absent", result.stdout)
-        self.assertNotIn("28.0.0", result.stdout + result.stderr)
-        self.assertEqual([call for call in self.calls if call[:1] == ["info"]], [INFO])
         self.assertIn(self.compose + ["config", "--format", "json", "--no-env-resolution"], self.calls)
         self.assertEqual((self.demo / "demo.json").read_bytes(), config_bytes)
 
-    def test_unapproved_endpoint_refuses_without_docker(self):
-        runtime = self.runtime()
-        self.state["containers"] = [self.container()]
-        before = json.dumps(self.state).encode()
-        for case in ("ambient host", "ambient context", "configured TCP", "missing socket",
-                     "regular file", "missing host", "empty host", "symlink socket", "writable directory"):
-            with self.subTest(case=case):
-                config = self.config.copy()
-                env = self.env.copy()
-                if case == "ambient host":
-                    self.env["DOCKER_HOST"] = bind_fixture_socket(self, self.parent / "other.sock")
-                elif case == "ambient context":
-                    self.env["DOCKER_CONTEXT"] = "other"
-                elif case == "configured TCP":
-                    self.config["docker_host"] = "tcp://127.0.0.1:4242"
-                elif case == "missing socket":
-                    self.config["docker_host"] = f"unix://{self.parent / 'missing.sock'}"
-                elif case == "regular file":
-                    self.config["docker_host"] = f"unix://{self.demo / 'compose.yaml'}"
-                elif case == "missing host":
-                    del self.config["docker_host"]
-                elif case == "empty host":
-                    self.config["docker_host"] = ""
-                elif case == "symlink socket":
-                    alias = self.parent / "alias.sock"
-                    alias.symlink_to(self.parent / "engine.sock")
-                    self.config["docker_host"] = f"unix://{alias}"
-                else:
-                    shared = self.parent / "shared"
-                    shared.mkdir()
-                    shared.chmod(0o777)
-                    self.config["docker_host"] = bind_fixture_socket(self, shared / "engine.sock")
-                try:
-                    result = self.invoke("purge")
-                    self.assert_refused(result)
-                    if case in ("configured TCP", "missing host", "empty host"):
-                        self.assertIn("Expected an approved Docker Unix socket", result.stderr)
-                    self.assertEqual(self.raw_calls, [])
-                    self.assertEqual(self.state_path.read_bytes(), before)
-                    self.assertEqual((runtime / "input").read_text(), "synthetic data")
-                finally:
-                    self.config, self.env = config, env
-
-    def test_failed_or_empty_preflight_refuses_before_mutation(self):
-        runtime = self.runtime()
-        self.state["containers"] = [self.container()]
-        for mode in ("info_failed", "info_empty"):
-            with self.subTest(mode=mode):
-                self.state[mode] = True
-                before = json.dumps(self.state).encode()
-                result = self.invoke("purge")
-                del self.state[mode]
-                self.assert_refused(result)
-                self.assertIn("Could not reach the configured local Docker Engine", result.stderr)
-                self.assertEqual(self.raw_calls, [["--host", self.host, *INFO]])
-                self.assertEqual(self.state_path.read_bytes(), before)
-                self.assertEqual((runtime / "input").read_text(), "synthetic data")
-
-    def test_socket_replacement_refuses_before_mutation(self):
-        runtime = self.runtime()
-        replacement = self.parent / "replacement.sock"
-        bind_fixture_socket(self, replacement)
-        replacement_inode = replacement.stat().st_ino
-        self.state["replacement_socket"] = str(replacement)
-        self.state["containers"] = [self.container()]
-        before = json.dumps(self.state).encode()
-        result = self.invoke("purge")
-        self.assert_refused(result)
-        self.assertIn("socket changed during operation", result.stderr)
-        self.assertEqual(self.raw_calls, [["--host", self.host, *INFO]])
-        self.assertEqual((self.parent / "engine.sock").stat().st_ino, replacement_inode)
-        self.assertEqual(self.state_path.read_bytes(), before)
-        self.assertEqual((runtime / "input").read_text(), "synthetic data")
+    def test_status_without_engine_binding_uses_plain_docker(self):
+        result = self.invoke("status")
+        self.assert_success(result)
+        self.assertIn(f"{PROJECT}: absent", result.stdout)
+        self.assertEqual(self.calls[0], self.compose + ["config", "--format", "json", "--no-env-resolution"])
 
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)

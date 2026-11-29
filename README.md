@@ -1,4 +1,4 @@
-# Disposable Demo 0.1.0
+# Disposable Demo 0.2.0
 
 Run supplied images for a short local review. The owner walks through the application at a loopback URL.
 
@@ -8,11 +8,9 @@ Install the package in the target Hermes profile's `skills/disposable-demo/` dir
 
 Linux, Bash, Python 3.9+ standard library, and a local Docker Engine with Compose v2. The CLI and Engine must see bind sources at the same absolute host paths. Compose must support `config --format json`, `config --no-env-resolution`, and `up --detach --no-build --wait --wait-timeout 180`. Use Engine 28.0.0 or later when other hosts share its Ethernet segment. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
 
-Before running Engine operations, set `docker_host` in `demo.json` to the operator-approved `unix:///absolute/socket`. Use the real path without symlinks. The socket and parent directories must be owned by root or the invoking operator. Writable shared parents must be sticky. The script checks reachability on that socket before dispatch and uses it for Docker, Compose and Keycloak exec. It stops on a conflicting `DOCKER_HOST`, a nonempty `DOCKER_CONTEXT` or a failed socket or reachability check. Keep the socket and Engine stable during each invocation. Offline input preparation requires no socket.
+The runtime invokes plain `docker`. Its environment and Docker CLI configuration must point to the single local Engine. The first operation that needs Docker reports a failure if Docker is unavailable. Offline input preparation does not call Docker.
 
-`docker_host` is the only Engine-binding field in a fresh `demo.json`. On reinstall, preserve the existing socket, other settings and demo identity. The runtime silently ignores any legacy `docker_daemon_id` value and leaves the file intact.
-
-If a replacement Engine answers at the same socket between invocations, the runtime accepts it without a new identity approval. Resource inventory and ownership checks for `retire` and `purge` apply to the Engine currently answering. Matching project labels, paths or declared image IDs provide evidence only within that Engine. If an existing project plan requires the former Engine ID check, reconcile that requirement before adopting this runtime.
+Existing `docker_host` and `docker_daemon_id` fields in `demo.json` are ignored. The runtime leaves the file intact.
 
 | Verb | Result |
 |---|---|

@@ -35,43 +35,8 @@ def require(condition, message):
 
 
 class DockerEngine:
-    def __init__(self, host):
-        require(isinstance(host, str) and host.isprintable() and host == host.strip()
-                and host.startswith("unix:///")
-                and not any(char in host for char in "%?#"), "Expected an approved Docker Unix socket")
-        self.socket = Path(host.removeprefix("unix://"))
-        require(host == f"unix://{self.socket}" and self.socket.anchor == "/" and ".." not in self.socket.parts,
-                "Expected a normalized Docker Unix socket path")
-        self.env = os.environ.copy()
-        require(self.env.pop("DOCKER_HOST", "") in ("", host) and
-                not self.env.pop("DOCKER_CONTEXT", ""), "Docker environment conflicts with the approved endpoint")
-        self.command = ["docker", "--host", host]
-        self.trusted_owners = {0, os.geteuid()}
-        for directory in reversed(self.socket.parents):
-            info = directory.lstat()
-            # Sticky directories protect the next path entry when its owner is trusted too.
-            require(stat.S_ISDIR(info.st_mode) and info.st_uid in self.trusted_owners
-                    and (not info.st_mode & 0o022 or info.st_mode & stat.S_ISVTX),
-                    "Approved Docker socket has an untrusted parent directory")
-        self.identity = self.socket_identity()
-        try:
-            version = self.output("info", "--format", "{{.ServerVersion}}", timeout=10).strip()
-        except (OSError, subprocess.SubprocessError, DemoError):
-            version = ""
-        require(version, "Could not reach the configured local Docker Engine")
-
-    def socket_identity(self):
-        try:
-            info = self.socket.lstat()
-        except OSError:
-            raise DemoError("Approved Docker socket unavailable") from None
-        require(stat.S_ISSOCK(info.st_mode) and info.st_uid in self.trusted_owners,
-                "Approved Docker path is not a trusted Unix socket")
-        return info.st_dev, info.st_ino
-
     def run(self, *args, **options):
-        require(self.socket_identity() == self.identity, "Approved Docker socket changed during operation")
-        return subprocess.run([*self.command, *args], env=self.env, **options)
+        return subprocess.run(["docker", *args], **options)
 
     def output(self, *args, report=False, timeout=None):
         result = self.run(*args, capture_output=True, text=True, timeout=timeout)
@@ -138,7 +103,7 @@ class Demo:
         self.runtime = directory / ".runtime"
         self.file = directory / "compose.yaml"
         settings = json.loads((directory / "demo.json").read_text())
-        self.docker_host = settings.get("docker_host")
+        self.engine = DockerEngine()
         self.project = settings["project"]
         require(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", self.project), "Invalid demo project name")
         self.owned_image_tags = settings.get("owned_image_tags", {})
@@ -147,9 +112,6 @@ class Demo:
         require(url.scheme in ("http", "https") and
                 (url.hostname == "localhost" or loopback(url.hostname)) and
                 url.username is None and url.password is None, "Expected a local demo URL")
-
-    def verify_engine(self):
-        self.engine = DockerEngine(self.docker_host)
 
     def compose(self, *args, report=True):
         return self.engine.output("compose", "--project-directory", str(self.directory),
@@ -538,13 +500,11 @@ def main():
         action = sys.argv[1]
         os.chdir(demo.directory)
         if action == "status":
-            demo.verify_engine()
             demo.status()
         else:
             fd = os.open(demo.directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                demo.verify_engine()
                 getattr(demo, action)()
             finally:
                 os.close(fd)

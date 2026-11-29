@@ -476,7 +476,6 @@ def main():
             accounts = Accounts(demo, service)
             if action in {"start", "user"}:
                 accounts.prepared()
-                demo.verify_engine()
             if action == "start":
                 spec = accounts.service_model(demo.model(resolve_inputs=True))
                 environment = spec.get("environment") or {}

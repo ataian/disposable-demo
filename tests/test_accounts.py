@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_lifecycle import COMPOSE, IMAGE, INFO, OWNER, PROJECT, SCRIPTS, bind_fixture_socket
+from test_lifecycle import COMPOSE, IMAGE, OWNER, PROJECT, SCRIPTS
 
 
 FAKE_DOCKER = r"""#!/usr/bin/env python3
@@ -22,15 +22,6 @@ with (root / "calls").open("a") as log:
     log.write(json.dumps(args) + "\n")
 state_file = root / "engine.json"
 state = json.loads(state_file.read_text())
-if args[:1] == ["--host"]:
-    assert "DOCKER_HOST" not in os.environ and "DOCKER_CONTEXT" not in os.environ
-    args = args[2:]
-if args == ["info", "--format", "{{.ServerVersion}}"]:
-    if state.get("info_failed"):
-        sys.exit("synthetic info failure")
-    if not state.get("info_empty"):
-        print("28.0.0")
-    sys.exit()
 if args[0] == "compose":
     if args[7] == "up" and state.get("allow_up"):
         sys.exit()
@@ -114,10 +105,8 @@ class Accounts(unittest.TestCase):
             shutil.copy2(script, self.demo / script.name)
         self.settings = self.demo / "settings.json"
         self.config = self.demo / "demo.json"
-        self.host = bind_fixture_socket(self, self.root / "engine.sock")
         self.config.write_text(json.dumps({
             "project": PROJECT, "url": "http://127.0.0.1:18080", "keycloak_service": "identity",
-            "docker_host": self.host,
         }))
         self.definition = self.demo / "realm.json"
         self.definition.write_text(json.dumps({
@@ -138,7 +127,6 @@ class Accounts(unittest.TestCase):
         docker.write_text(FAKE_DOCKER)
         docker.chmod(0o755)
         self.env = {**os.environ, "PATH": str(self.root) + ":" + os.environ["PATH"],
-                    "DOCKER_HOST": self.host, "DOCKER_CONTEXT": "",
                     "ACCOUNT_FIXTURE": str(self.root)}
 
     def run_command(self, *args, success=True):
@@ -247,18 +235,15 @@ class Accounts(unittest.TestCase):
         self.assertEqual((observed["created"], observed["assigned"]), (1, 2))
         self.assertEqual(self.passwords(), before)
 
-    def test_user_uses_verified_binding_for_compose_and_exec(self):
+    def test_user_uses_plain_docker_for_compose_and_exec(self):
         self.prepare()
         self.engine_fixture()
         self.run_command(self.demo / "demo.sh", "user")
         calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
-        prefix = ["--host", self.host]
-        self.assertEqual(calls[0], prefix + INFO)
-        self.assertTrue(all(call[:2] == prefix for call in calls))
-        self.assertIn("compose", {call[2] for call in calls})
-        self.assertIn("exec", {call[2] for call in calls})
+        self.assertEqual(calls[0][0], "compose")
+        self.assertIn("exec", {call[0] for call in calls})
 
-    def test_auth_start_uses_verified_binding_for_compose(self):
+    def test_auth_start_uses_plain_docker_for_compose(self):
         self.prepare()
         self.engine_fixture()
         engine = self.root / "engine.json"
@@ -269,35 +254,11 @@ class Accounts(unittest.TestCase):
         engine.write_text(json.dumps(state))
         self.run_command(self.demo / "demo.sh", "start")
         calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
-        prefix = ["--host", self.host]
-        self.assertEqual(calls[0], prefix + INFO)
-        self.assertTrue(all(call[:2] == prefix for call in calls))
+        self.assertEqual(calls[0][0], "compose")
         self.assertIn(["up", "--detach", "--no-build", "--wait", "--wait-timeout", "180"],
-                      [call[9:] for call in calls if call[2] == "compose"])
+                      [call[7:] for call in calls if call[0] == "compose"])
 
-    def test_user_refuses_failed_or_empty_preflight_without_exec_or_writes(self):
-        self.prepare()
-        self.engine_fixture()
-        engine = self.root / "engine.json"
-        state = json.loads(engine.read_text())
-        before = self.record.read_bytes()
-        log = self.root / "calls"
-        for mode in ("info_failed", "info_empty"):
-            with self.subTest(mode=mode):
-                engine_bytes = json.dumps({**state, mode: True}).encode()
-                engine.write_bytes(engine_bytes)
-                log.unlink(missing_ok=True)
-                result = self.run_command(self.demo / "demo.sh", "user", success=False)
-                self.assertIn("Could not reach the configured local Docker Engine", result.stderr)
-                self.assertEqual([json.loads(line) for line in log.read_text().splitlines()],
-                                 [["--host", self.host, *INFO]])
-                self.assertEqual(engine.read_bytes(), engine_bytes)
-                self.assertEqual(self.record.read_bytes(), before)
-
-    def test_prepare_stays_offline_without_engine_config(self):
-        config = json.loads(self.config.read_text())
-        del config["docker_host"]
-        self.config.write_text(json.dumps(config))
+    def test_prepare_stays_offline(self):
         self.prepare()
         self.assertTrue(self.record.is_file())
         self.assertFalse((self.root / "calls").exists())
@@ -306,7 +267,7 @@ class Accounts(unittest.TestCase):
         self.prepare()
         self.engine_fixture(wrong_owner=True)
         self.run_command(self.demo / "demo.sh", "user", success=False)
-        self.assertFalse(any(json.loads(line)[2:3] == ["exec"]
+        self.assertFalse(any(json.loads(line)[:1] == ["exec"]
                              for line in (self.root / "calls").read_text().splitlines()))
         outside = self.root / "outside"
         self.record.rename(outside)
@@ -342,7 +303,7 @@ class Accounts(unittest.TestCase):
 
     def test_refuses_unverified_realm_or_user_before_mutation(self):
         self.prepare()
-        for changed in ("realm", "user", "namespace", "endpoint"):
+        for changed in ("realm", "user", "namespace"):
             with self.subTest(changed=changed):
                 self.engine_fixture()
                 engine = self.root / "engine.json"
@@ -351,10 +312,8 @@ class Accounts(unittest.TestCase):
                     state["realm_id"] = "foreign"
                 elif changed == "user":
                     state["users"]["reviewer"] = {"id": "foreign", "username": "reviewer", "enabled": True}
-                elif changed == "namespace":
-                    state["container"]["HostConfig"]["NetworkMode"] = "container:foreign"
                 else:
-                    self.env["DOCKER_HOST"] = "tcp://127.0.0.1:4242"
+                    state["container"]["HostConfig"]["NetworkMode"] = "container:foreign"
                 engine.write_text(json.dumps(state))
                 result = self.run_command(self.demo / "demo.sh", "user", success=False)
                 self.assertIn("demo:", result.stderr)
